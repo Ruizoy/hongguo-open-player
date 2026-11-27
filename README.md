@@ -1,0 +1,43 @@
+# 红果开源播放器（混合版）
+
+Windows 桌面红果短剧播放器：解压 zip 后双击 `红果开源播放器.exe` 即可使用，无需安装。
+
+## 这是 fork，改了什么
+
+本仓库的界面与主体代码 fork 自开源项目 hongguo-open-player：
+
+- 上游源头：[zfdang/hongguo-open-player](https://github.com/zfdang/hongguo-open-player)
+- 直接基线：[chenweiliang0610/hongguo-open-player](https://github.com/chenweiliang0610/hongguo-open-player)（基线提交 `258115c`，含其 v5 签名修复 PR）
+
+自 1.0 起，本 fork 的播放路线改为**混合架构**，与上游原版的纯 JS 签名路线不同：
+
+1. **播放内核换成 jackotom 的原生 SDK 助手**：播放取源由 [jackotom/hongguo-drama](https://github.com/jackotom/hongguo-drama) 的编译型助手 `hongguo-sdk-playback.exe`（PyInstaller 打包的官方 SDK 解析器）完成，本仓库的 `src/server/native/jk/` 是从其 v8.3 vendored 的对接层（GPL-3.0）。助手二进制不进本仓库，构建时从 jackotom 的发行包放入 `build/sdk-playback/win32-x64/`（见下文构建说明）。助手使用自己持久化的匿名设备（存放在应用数据目录 `sdk-playback/`），注册一次后不轮换。
+2. **常驻解析会话（1.0.1）**：助手以 `--serve` 模式常驻、随应用生命周期存活，切集不再每次冷启动进程，切集耗时从约 10 秒降到 1–3 秒；会话失效时自动重启并重试一次。
+3. **分集列表改走 openhongguo（1.0.2）**：官网分集页 `vid_list` 缩水为 3 集预览且 ID 改为混淆令牌（jackotom 上游 issue #217）后，分集首选 openhongguo 社区 SDK（npm 包 `openhongguo` 0.4.1）的 `getSeriesBatch` 拉完整数字分集，官网页面与旧 preload 接口降为兜底——链路顺序与 jackotom v8.5 的修复一致。
+4. 保留上游的界面与功能，包括 Anime4K 2x 超分与画中画（控制栏按钮可点）、多清晰度自动降档（优先 1080p）等；去掉下载功能，专注播放。
+
+## 版本
+
+| 版本 | 日期 | 内容 |
+| --- | --- | --- |
+| 1.0.2 | 2026-11-27 | 修复分集加载失败：分集改走 openhongguo `getSeriesBatch`（见上第 3 点） |
+| 1.0.1 | 2026-11-26 | 播放助手常驻会话，切集提速 |
+| 1.0 | 2026-11-25 | 混合架构首版：本 fork 界面 + jackotom SDK 助手播放内核 |
+
+各版本 zip 下载地址见仓库根目录 `latest.json`（应用内在线更新检查也读这个文件）；后续版本同步发布到本仓库。
+
+## 构建
+
+```bash
+npm install
+# 把 jackotom hongguo-drama 发行包中的助手放到：
+#   build/sdk-playback/win32-x64/hongguo-sdk-playback.exe
+npm run build:win   # 产物在 dist-electron/
+npm run test:unit   # 单元测试
+```
+
+注意：`build/` 下的图标等二进制资源与助手二进制未包含在本次源码同步中（同步通道仅支持文本文件），需要时请从上游仓库与 jackotom 发行包补齐。
+
+## 许可
+
+GPL-3.0（沿袭上游 hongguo-open-player 与 vendored 的 jackotom 代码）。
