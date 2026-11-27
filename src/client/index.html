@@ -972,6 +972,11 @@
             <span class="about-tag">🌟 剧星榜与演员主页</span>
             <span class="about-tag">⚡ 智能节点加速</span>
           </div>
+          <div class="about-update-row">
+            <button type="button" class="about-update-btn" :disabled="updateCheckState === 'checking'" @click="checkForUpdateManual">{{ updateCheckState === 'checking' ? '检查中…' : '检查更新' }}</button>
+            <span v-if="updateCheckMessage" class="about-update-msg">{{ updateCheckMessage }}</span>
+            <button v-if="updateCheckState === 'available'" type="button" class="about-update-btn" @click="openUpdateDownload">下载新版</button>
+          </div>
           <div class="about-meta-list">
             <div class="about-meta-item">
               <span class="meta-label">设备标识：</span>

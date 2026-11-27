@@ -1738,6 +1738,32 @@ const app = createApp({
       if (updateInfo.value?.zip) window.open(updateInfo.value.zip, '_blank');
     }
     function dismissUpdate() { updateInfo.value = null; }
+    const updateCheckState = ref('idle'); // idle | checking | latest | available | error
+    const updateCheckMessage = ref('');
+    async function checkForUpdateManual() {
+      updateCheckState.value = 'checking';
+      updateCheckMessage.value = '';
+      try {
+        const versionRes = await fetch('/api/system/version');
+        if (!versionRes.ok) throw new Error('version unavailable');
+        const { version } = await versionRes.json();
+        if (!version) throw new Error('version unavailable');
+        const res = await fetch('https://raw.githubusercontent.com/Ruizoy/hongguo-open-player/main/latest.json', { cache: 'no-store' });
+        if (!res.ok) throw new Error('latest unavailable');
+        const latest = await res.json();
+        if (latest && latest.version && latest.zip && isNewerVersion(latest.version, version)) {
+          updateInfo.value = { version: latest.version, zip: latest.zip, notes: latest.notes || '' };
+          updateCheckState.value = 'available';
+          updateCheckMessage.value = '发现新版本 v' + latest.version;
+        } else {
+          updateCheckState.value = 'latest';
+          updateCheckMessage.value = '已是最新版本（v' + version + '）';
+        }
+      } catch (_) {
+        updateCheckState.value = 'error';
+        updateCheckMessage.value = '检查失败，请确认网络后重试';
+      }
+    }
 
     // Anime4K 2x 画质增强：WebGPU 实时超分，只增强播放画面，不影响片源与下载
     const enhanceEnabled = ref(false);
@@ -2380,6 +2406,9 @@ const app = createApp({
       updateInfo,
       openUpdateDownload,
       dismissUpdate,
+      updateCheckState,
+      updateCheckMessage,
+      checkForUpdateManual,
       enhanceCanvas,
       enhanceEnabled,
       enhanceActive,

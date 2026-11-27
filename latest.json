@@ -1,1 +1,1 @@
-{"notes":"修复画中画时主画面与小窗同时播放（开画中画后主区域显示提示、只在小窗播放，退出自动恢复）；新增在线更新检查：启动时自动对比本仓库 latest.json，有新版会在播放区上方提示下载。播放与分集逻辑未改动。","released":"2026-11-27","version":"1.0.3","zip":"https://drive.google.com/file/d/16H6VtSKREx1r602KDAU9NfbR4wkBdk3g/view"}
+{"notes":"「关于」弹窗新增手动「检查更新」按钮（可立即检查并显示是否最新）；1.0.3 的自动检查逻辑不变。本版同时包含 1.0.3 的画中画修复。","released":"2026-11-27","version":"1.0.4","zip":"https://drive.google.com/file/d/1A-Rp2VilFSlw6FmryVn-NTHWaaT33zIb/view"}

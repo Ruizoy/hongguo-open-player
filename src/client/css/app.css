@@ -3445,3 +3445,10 @@ html.platform-win .app-header { padding-right: 160px; }
 .update-banner-btn { background: #e8364f; color: #fff; border: none; border-radius: 6px; padding: 4px 12px; cursor: pointer; font-size: 13px; white-space: nowrap; }
 .update-banner-btn:hover { background: #f04b63; }
 .update-banner-close { margin-left: auto; background: none; border: none; color: #8fa1b3; font-size: 16px; cursor: pointer; line-height: 1; }
+
+/* 关于弹窗：检查更新 */
+.about-update-row { display: flex; align-items: center; gap: 10px; margin: 12px 0 4px; flex-wrap: wrap; }
+.about-update-btn { background: #232c3a; color: #dbe4ee; border: 1px solid #39465a; border-radius: 8px; padding: 6px 14px; font-size: 13px; cursor: pointer; }
+.about-update-btn:hover:not(:disabled) { background: #2c3849; }
+.about-update-btn:disabled { opacity: 0.6; cursor: default; }
+.about-update-msg { color: #8fa1b3; font-size: 13px; }
