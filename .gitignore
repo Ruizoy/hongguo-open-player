@@ -1,0 +1,17 @@
+node_modules/
+dist/
+dist-electron/
+build/bytevc2/
+data/*.json
+data/*.bak
+*.bak
+.DS_Store
+*.log
+*.apk
+
+# 本地审计与审查记录
+/reviews/
+/docs/review-implementation.md
+
+# openhongguo 匿名设备身份（本地生成，禁止提交）
+data/openhongguo/
