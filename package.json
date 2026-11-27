@@ -1,6 +1,6 @@
 {
   "name": "hongguo-open-player",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "红果开源播放器原生桌面版 (支持 macOS / Windows 跨平台原生应用 / 实时流式解密 / 沉浸式竖屏观影)",
   "main": "src/electron/main.js",
   "repository": {
@@ -15,5 +15,133 @@
     "openhongguo": "^0.4.1",
     "tough-cookie": "^6.1.0",
     "vue": "^3.5.44"
+  },
+  "scripts": {
+    "start": "node src/server/index.js",
+    "app": "electron .",
+    "test": "npm run test:unit && npm run test:e2e",
+    "build:mac": "electron-builder --mac --arm64 --x64 --publish never",
+    "build:mac:arm64": "electron-builder --mac --arm64 --publish never",
+    "build:mac:x64": "electron-builder --mac --x64 --publish never",
+    "build:mac:dir": "electron-builder --mac --dir --publish never",
+    "build:win": "electron-builder --win --x64 --publish never",
+    "build:all": "electron-builder --mac --arm64 --x64 --win --x64 --publish never",
+    "test:unit": "node test/run-unit.js",
+    "test:e2e": "node test/verify-e2e.js",
+    "test:arm64": "node test/verify-mac-arm64-ep5plus.js"
+  },
+  "devDependencies": {
+    "electron": "^45.1.0",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.zfdang.hongguo.openplayer",
+    "productName": "红果开源播放器",
+    "copyright": "Copyright © 2026",
+    "publish": null,
+    "electronDownload": {
+      "mirror": "https://npmmirror.com/mirrors/electron/"
+    },
+    "directories": {
+      "output": "dist-electron"
+    },
+    "artifactName": "${name}-${version}-${os}-${arch}.${ext}",
+    "mac": {
+      "extraResources": [
+        {
+          "from": "build/bytevc2/${arch}",
+          "to": "bytevc2"
+        }
+      ],
+      "category": "public.app-category.video",
+      "icon": "build/icon.icns",
+      "artifactName": "${name}-${version}-mac-${arch}.${ext}",
+      "identity": null,
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false
+    },
+    "dmg": {
+      "title": "安装 红果开源播放器",
+      "contents": [
+        {
+          "x": 130,
+          "y": 220
+        },
+        {
+          "x": 410,
+          "y": 220,
+          "type": "link",
+          "path": "/Applications"
+        }
+      ],
+      "window": {
+        "width": 540,
+        "height": 380
+      }
+    },
+    "win": {
+      "extraResources": [
+        {
+          "from": "build/bytevc2/${arch}",
+          "to": "bytevc2"
+        }
+      ],
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "artifactName": "${name}-${version}-win-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "红果开源播放器",
+      "artifactName": "${name}-${version}-win-${arch}-setup.${ext}"
+    },
+    "portable": {
+      "artifactName": "${name}-${version}-win-${arch}-portable.${ext}"
+    },
+    "files": [
+      "src/**/*",
+      "package.json",
+      "build/icon.ico",
+      "build/icon.png",
+      "build/sdk-playback/**/*"
+    ]
   }
 }

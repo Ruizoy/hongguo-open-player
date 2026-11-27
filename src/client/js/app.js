@@ -1667,8 +1667,28 @@ const app = createApp({
     const isPictureInPicture = ref(false);
     const pipSupported = typeof document !== 'undefined'
       && 'pictureInPictureEnabled' in document && document.pictureInPictureEnabled;
-    function onEnterPictureInPicture() { isPictureInPicture.value = true; }
-    function onLeavePictureInPicture() { isPictureInPicture.value = false; }
+    function onEnterPictureInPicture() {
+      isPictureInPicture.value = true;
+      // 画中画开启后主画面不再重复播放：暂停 Anime4K 画布逐帧绘制（渲染器保留），
+      // 主区域改由 .pip-placeholder 遮罩提示，退出画中画时恢复绘制。
+      if (enhanceRenderer) {
+        cancelEnhanceFrames();
+        enhanceActive.value = false;
+        enhanceSuspendedByPip = true;
+      }
+    }
+    function onLeavePictureInPicture() {
+      isPictureInPicture.value = false;
+      const wasSuspended = enhanceSuspendedByPip;
+      enhanceSuspendedByPip = false;
+      if (!enhanceEnabled.value) return;
+      if (wasSuspended && enhanceRenderer && enhanceVideo === videoEl.value) {
+        enhanceActive.value = true;
+        scheduleEnhanceFrames();
+      } else if (!enhanceRenderer) {
+        startEnhance();
+      }
+    }
     async function togglePictureInPicture() {
       const video = videoEl.value;
       if (!video) return;
@@ -1689,12 +1709,43 @@ const app = createApp({
       keepPlayerFocus();
     }
 
+    // 在线更新检查：启动时拉取 GitHub 仓库的 latest.json，有更高版本时提示下载新版 zip
+    const updateInfo = ref(null);
+    function isNewerVersion(remote, local) {
+      const r = String(remote || '').split('.').map(n => parseInt(n, 10) || 0);
+      const l = String(local || '').split('.').map(n => parseInt(n, 10) || 0);
+      for (let i = 0; i < Math.max(r.length, l.length); i++) {
+        if ((r[i] || 0) > (l[i] || 0)) return true;
+        if ((r[i] || 0) < (l[i] || 0)) return false;
+      }
+      return false;
+    }
+    async function checkForUpdate() {
+      try {
+        const versionRes = await fetch('/api/system/version');
+        if (!versionRes.ok) return;
+        const { version } = await versionRes.json();
+        if (!version) return;
+        const res = await fetch('https://raw.githubusercontent.com/Ruizoy/hongguo-open-player/main/latest.json', { cache: 'no-store' });
+        if (!res.ok) return;
+        const latest = await res.json();
+        if (latest && latest.version && latest.zip && isNewerVersion(latest.version, version)) {
+          updateInfo.value = { version: latest.version, zip: latest.zip, notes: latest.notes || '' };
+        }
+      } catch (_) { /* 离线或仓库不可达时静默 */ }
+    }
+    function openUpdateDownload() {
+      if (updateInfo.value?.zip) window.open(updateInfo.value.zip, '_blank');
+    }
+    function dismissUpdate() { updateInfo.value = null; }
+
     // Anime4K 2x 画质增强：WebGPU 实时超分，只增强播放画面，不影响片源与下载
     const enhanceEnabled = ref(false);
     const enhanceActive = ref(false);
     let enhanceRenderer = null;
     let enhanceVideo = null;
     let enhanceStarting = false;
+    let enhanceSuspendedByPip = false;
     let enhanceFrameHandle = 0;
     let enhanceUseRvfc = false;
     function cancelEnhanceFrames() {
@@ -1710,6 +1761,7 @@ const app = createApp({
       enhanceRenderer = null;
       enhanceVideo = null;
       enhanceActive.value = false;
+      enhanceSuspendedByPip = false;
     }
     function failEnhance(message) {
       enhanceEnabled.value = false;
@@ -1749,6 +1801,7 @@ const app = createApp({
       const video = videoEl.value;
       const canvas = enhanceCanvas.value;
       if (!video || !canvas || enhanceRenderer || enhanceStarting) return;
+      if (document.pictureInPictureElement) return; // 画中画中不启动增强，退出后由 onLeavePictureInPicture 补启
       if (!video.videoWidth || !video.videoHeight) return; // 等元数据就绪后由 onLoadedMetadata 再试
       if (!window.AnimeEnhance) { failEnhance('Anime4K 组件未加载；已恢复原画'); return; }
       enhanceStarting = true;
@@ -2228,6 +2281,7 @@ const app = createApp({
       loadPreferences();
       loadSearchHistory();
       loadCatalog();
+      checkForUpdate();
       window.addEventListener('keydown', handleKeyDown);
       window.addEventListener('click', handleGlobalClick);
       window.addEventListener('mousemove', handleWindowMouseMove);
@@ -2323,6 +2377,9 @@ const app = createApp({
       togglePictureInPicture,
       onEnterPictureInPicture,
       onLeavePictureInPicture,
+      updateInfo,
+      openUpdateDownload,
+      dismissUpdate,
       enhanceCanvas,
       enhanceEnabled,
       enhanceActive,

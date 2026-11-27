@@ -313,6 +313,13 @@
             </div>
           </div>
 
+          <!-- 在线更新提示（启动检查 GitHub 仓库 latest.json） -->
+          <div v-if="updateInfo" class="update-banner">
+            <span>发现新版本 v{{ updateInfo.version }}<template v-if="updateInfo.notes">：{{ updateInfo.notes }}</template></span>
+            <button type="button" class="update-banner-btn" @click="openUpdateDownload">下载更新</button>
+            <button type="button" class="update-banner-close" @click="dismissUpdate" aria-label="忽略本次更新提示">×</button>
+          </div>
+
           <!-- 视频播放核心区 -->
           <div class="video-stage">
             <div v-if="osdMessage" class="player-osd" role="status">{{ osdMessage }}</div>
@@ -342,6 +349,12 @@
 
             <!-- Anime4K 2x 增强画面层（开启时覆盖原视频显示） -->
             <canvas ref="enhanceCanvas" class="enhance-canvas" :class="{ 'fit-cover': fitMode === 'cover', 'is-active': enhanceActive }" aria-hidden="true"></canvas>
+
+            <!-- 画中画时主区域遮罩：避免主画面与小窗同时播放 -->
+            <div v-if="isPictureInPicture" class="pip-placeholder">
+              <p class="pip-placeholder-text">正在画中画中播放</p>
+              <button type="button" class="pip-placeholder-btn" @click="togglePictureInPicture">回到主画面</button>
+            </div>
 
             <div v-if="danmakuEnabled" ref="danmakuLayer" class="danmaku-layer" :style="{ opacity: danmakuOpacity, height: (danmakuRows * 32) + 'px' }" aria-hidden="true"></div>
             <!-- 居中缓冲加载环 -->

@@ -3433,3 +3433,15 @@ html.platform-win .app-header { padding-right: 160px; }
 .seasons-close-footer-btn:hover {
   opacity: 0.9;
 }
+
+/* 画中画主区域遮罩 */
+.pip-placeholder { position: absolute; inset: 0; z-index: 5; background: #0b0e14; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; }
+.pip-placeholder-text { color: #c9d1d9; font-size: 15px; margin: 0; }
+.pip-placeholder-btn { background: #e8364f; color: #fff; border: none; border-radius: 8px; padding: 8px 18px; font-size: 14px; cursor: pointer; }
+.pip-placeholder-btn:hover { background: #f04b63; }
+
+/* 在线更新提示条 */
+.update-banner { display: flex; align-items: center; gap: 12px; background: #1d2735; color: #dbe4ee; padding: 8px 14px; font-size: 13px; border-bottom: 1px solid #2c3a4d; }
+.update-banner-btn { background: #e8364f; color: #fff; border: none; border-radius: 6px; padding: 4px 12px; cursor: pointer; font-size: 13px; white-space: nowrap; }
+.update-banner-btn:hover { background: #f04b63; }
+.update-banner-close { margin-left: auto; background: none; border: none; color: #8fa1b3; font-size: 16px; cursor: pointer; line-height: 1; }
