@@ -1,1 +1,1 @@
-{"notes":"「关于」弹窗新增手动「检查更新」按钮（可立即检查并显示是否最新）；1.0.3 的自动检查逻辑不变。本版同时包含 1.0.3 的画中画修复。","released":"2026-11-27","version":"1.0.4","zip":"https://drive.google.com/file/d/1A-Rp2VilFSlw6FmryVn-NTHWaaT33zIb/view"}
+{"notes":"1）检查更新改多源（GitHub API / jsDelivr / raw 依次尝试，解决 raw 域名在部分网络不可达导致不弹提示）并加到右上角菜单里；2）修复分类列表点「下一页」偶发空白（分页游标过期时自动重建）；3）热门搜索新增年代、废土、星际、极寒、乱世、洪荒；4）真人短剧/精品漫剧/AI短剧新增「排行榜」浏览方式。含 1.0.3 的画中画修复。","released":"2026-11-27","version":"1.0.5","zip":"https://drive.google.com/file/d/1djfSbhc8gR387rLXJ45NW5Z4pYpglwcw/view"}

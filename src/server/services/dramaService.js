@@ -69,7 +69,17 @@ class DramaService {
     const t0 = Date.now();
     logger.info('DramaService', `获取分类短剧列表 category=${category}, genre="${genre}", page=${page}`);
     try {
-      const res = await hgCatalog.browseList({ page, category, genre });
+      let res = await hgCatalog.browseList({ page, category, genre });
+      // 分页游标链断裂（会话过期/跳页）时，从第 1 页逐页重建游标再取目标页，
+      // 避免用户点「下一页」却得到空列表。重建上限 12 页，超出则按原错误走降级。
+      if (res && res.success === false && res.code === 'APP_CURSOR' && page > 1 && page <= 12) {
+        logger.warn('DramaService', `App 目录游标失效，重建游标链至第 ${page} 页`);
+        for (let walk = 1; walk < page; walk++) {
+          const step = await hgCatalog.browseList({ page: walk, category, genre });
+          if (!step || step.success === false) break;
+        }
+        res = await hgCatalog.browseList({ page, category, genre });
+      }
       if (res && res.success !== false && Array.isArray(res.results)) {
         logger.info('DramaService', `成功获取分类短剧: 返回 ${res.results.length} 部短剧, total=${res.total}, 耗时 ${Date.now() - t0}ms`);
         return res;

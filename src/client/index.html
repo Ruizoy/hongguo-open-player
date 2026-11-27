@@ -87,6 +87,10 @@
               <span class="dropdown-icon">📄</span>
               <span class="dropdown-label">查看运行日志</span>
             </button>
+            <button class="dropdown-item" @click="checkForUpdateFromMenu">
+              <span class="dropdown-icon">⬆️</span>
+              <span class="dropdown-label">检查更新</span>
+            </button>
             <div class="dropdown-divider"></div>
             <button class="dropdown-item" @click="openGithubRepo">
               <span class="dropdown-icon">🌐</span>
@@ -107,6 +111,13 @@
       <section v-if="viewMode === 'catalog' && currentTab !== 'history' && currentTab !== 'favorites' && currentTab !== 'actors'" class="chips-bar">
         <span class="chips-label">热门搜索：</span>
         <button v-for="tag in hotTags" :key="tag" class="chip-item" @click="quickSearch(tag)">{{ tag }}</button>
+      </section>
+
+      <!-- 分类浏览方式：全部 / 排行榜（真人短剧、精品漫剧、AI 短剧） -->
+      <section v-if="viewMode === 'catalog' && ['real-drama', 'comic-drama', 'ai-drama'].includes(currentTab)" class="chips-bar">
+        <span class="chips-label">浏览：</span>
+        <button class="chip-item" :class="{ active: !rankMode }" @click="setRankMode(false)">全部</button>
+        <button class="chip-item" :class="{ active: rankMode }" @click="setRankMode(true)">🏆 排行榜</button>
       </section>
 
       <!-- 剧星榜（演员排行榜）视图 -->

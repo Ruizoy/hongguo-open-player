@@ -16,11 +16,17 @@ const app = createApp({
     const showSearchHistory = ref(false);
     let searchHistoryRevision = 0;
     let searchHistoryQueue = Promise.resolve();
-    const hotTags = ref(['离婚', '战神', '重生', '逆袭', '神医', '千金', '豪门', '甜宠']);
+    const hotTags = ref(['离婚', '战神', '重生', '逆袭', '神医', '千金', '豪门', '甜宠', '年代', '废土', '星际', '极寒', '乱世', '洪荒']);
 
     // 目录与短剧列表
     const currentDramas = ref([]);
     const currentPage = ref(1);
+    const rankMode = ref(false); // 分类页「排行榜」开关：真人/漫剧/AI 分类可切换到对应榜单
+    function setRankMode(on) {
+      rankMode.value = !!on;
+      currentPage.value = 1;
+      loadCatalog();
+    }
     const loadingCatalog = ref(false);
     const catalogError = ref(null);
     const hasMore = ref(false);
@@ -513,7 +519,7 @@ const app = createApp({
 
     function openGithubRepo() {
       showAppMenu.value = false;
-      window.open('https://github.com/zfdang/hongguo-open-player', '_blank');
+      window.open('https://github.com/Ruizoy/hongguo-open-player', '_blank');
     }
 
     function setControlsHidden(hidden) {
@@ -728,7 +734,8 @@ const app = createApp({
         } else if (tab === 'history' || tab === 'favorites') {
           url = `/api/${tab}`;
         } else {
-          url = `/api/catalog?category=${tab}&page=${currentPage.value}`;
+          const effectiveTab = rankMode.value && ['real-drama', 'comic-drama', 'ai-drama'].includes(tab) ? `hot-${tab}` : tab;
+          url = `/api/catalog?category=${effectiveTab}&page=${currentPage.value}`;
         }
         const response = await fetch(url);
         if (!response.ok) throw new Error(`加载失败 (${response.status})`);
@@ -806,6 +813,7 @@ const app = createApp({
 
     function switchTab(tab) {
       currentTab.value = tab;
+      rankMode.value = false;
       catalogError.value = null;
       leaveTheater();
       closeActorDetail();
@@ -1720,19 +1728,58 @@ const app = createApp({
       }
       return false;
     }
+    // latest.json 多源获取：raw.githubusercontent 在部分网络下不可达，依次尝试
+    // GitHub API → jsDelivr CDN → raw 域名，任一成功即可。
+    async function fetchLatestInfo() {
+      const apiRes = await fetch('https://api.github.com/repos/Ruizoy/hongguo-open-player/contents/latest.json', { cache: 'no-store' }).catch(() => null);
+      if (apiRes && apiRes.ok) {
+        const data = await apiRes.json();
+        if (data && data.content) {
+          const binary = atob(String(data.content).replace(/\s/g, ''));
+          const bytes = Uint8Array.from(binary, c => c.charCodeAt(0));
+          return JSON.parse(new TextDecoder().decode(bytes));
+        }
+      }
+      for (const url of [
+        'https://cdn.jsdelivr.net/gh/Ruizoy/hongguo-open-player@main/latest.json',
+        'https://raw.githubusercontent.com/Ruizoy/hongguo-open-player/main/latest.json',
+      ]) {
+        const res = await fetch(url, { cache: 'no-store' }).catch(() => null);
+        if (res && res.ok) return res.json();
+      }
+      throw new Error('latest unavailable');
+    }
+    async function queryUpdate() {
+      const versionRes = await fetch('/api/system/version');
+      if (!versionRes.ok) throw new Error('version unavailable');
+      const { version } = await versionRes.json();
+      if (!version) throw new Error('version unavailable');
+      const latest = await fetchLatestInfo();
+      return { version, latest };
+    }
     async function checkForUpdate() {
       try {
-        const versionRes = await fetch('/api/system/version');
-        if (!versionRes.ok) return;
-        const { version } = await versionRes.json();
-        if (!version) return;
-        const res = await fetch('https://raw.githubusercontent.com/Ruizoy/hongguo-open-player/main/latest.json', { cache: 'no-store' });
-        if (!res.ok) return;
-        const latest = await res.json();
+        const { version, latest } = await queryUpdate();
         if (latest && latest.version && latest.zip && isNewerVersion(latest.version, version)) {
           updateInfo.value = { version: latest.version, zip: latest.zip, notes: latest.notes || '' };
         }
       } catch (_) { /* 离线或仓库不可达时静默 */ }
+    }
+    async function checkForUpdateFromMenu() {
+      showAppMenu.value = false;
+      notify('正在检查更新…');
+      try {
+        const { version, latest } = await queryUpdate();
+        if (latest && latest.version && latest.zip && isNewerVersion(latest.version, version)) {
+          updateInfo.value = { version: latest.version, zip: latest.zip, notes: latest.notes || '' };
+          notify('发现新版本 v' + latest.version + '，正在打开下载页');
+          openUpdateDownload();
+        } else {
+          notify('已是最新版本（v' + version + '）');
+        }
+      } catch (_) {
+        notify('检查更新失败，请确认网络后重试');
+      }
     }
     function openUpdateDownload() {
       if (updateInfo.value?.zip) window.open(updateInfo.value.zip, '_blank');
@@ -1744,13 +1791,7 @@ const app = createApp({
       updateCheckState.value = 'checking';
       updateCheckMessage.value = '';
       try {
-        const versionRes = await fetch('/api/system/version');
-        if (!versionRes.ok) throw new Error('version unavailable');
-        const { version } = await versionRes.json();
-        if (!version) throw new Error('version unavailable');
-        const res = await fetch('https://raw.githubusercontent.com/Ruizoy/hongguo-open-player/main/latest.json', { cache: 'no-store' });
-        if (!res.ok) throw new Error('latest unavailable');
-        const latest = await res.json();
+        const { version, latest } = await queryUpdate();
         if (latest && latest.version && latest.zip && isNewerVersion(latest.version, version)) {
           updateInfo.value = { version: latest.version, zip: latest.zip, notes: latest.notes || '' };
           updateCheckState.value = 'available';
@@ -2359,6 +2400,8 @@ const app = createApp({
       hotTags,
       currentDramas,
       currentPage,
+      rankMode,
+      setRankMode,
       loadingCatalog,
       hasMore,
       videoEl,
@@ -2409,6 +2452,7 @@ const app = createApp({
       updateCheckState,
       updateCheckMessage,
       checkForUpdateManual,
+      checkForUpdateFromMenu,
       enhanceCanvas,
       enhanceEnabled,
       enhanceActive,
