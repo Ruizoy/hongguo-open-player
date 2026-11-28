@@ -559,3 +559,35 @@ test('hevc=0 isolates stream plan cache and triggers progressive transcode when 
     appSource.fetchAppPlayUrl = originalFetch;
   }
 });
+
+test('getStreamingPlan prefers an H.264 plan over a faster HEVC candidate, and falls back to HEVC when H.264 fails', async () => {
+  const appSource = require('../../src/server/native/app-source');
+  const rangeMedia = require('../../src/server/services/rangeMedia');
+  const originalFetch = appSource.fetchAppPlayUrl;
+  const originalPrepare = rangeMedia.prepareRangeMedia;
+  const service = new StreamService();
+  const h264 = { codec: 'h264', quality: '1080p', width: 1080, height: 1920, url: 'https://cdn.example.com/h264.mp4', contentKey: null };
+  const hevc = { codec: 'hevc', quality: '1080p', width: 1080, height: 1920, url: 'https://cdn.example.com/hevc.mp4', contentKey: null };
+  appSource.fetchAppPlayUrl = async () => ({ codec: 'hevc', url: hevc.url, contentKey: null, variants: [hevc, h264] });
+  try {
+    // HEVC candidate resolves instantly, H.264 slowly — the plan must still be H.264.
+    rangeMedia.prepareRangeMedia = async (variant) => {
+      if (variant.codec === 'h264') await new Promise(r => setTimeout(r, 30));
+      return { size: 10, bytes: 10, codec: variant.codec, read: async function* () { yield Buffer.alloc(10); } };
+    };
+    const plan = await service.getStreamingPlan('123', 'auto', new AbortController().signal);
+    assert.equal(plan.codec, 'h264');
+
+    // When every H.264 candidate fails, the HEVC tier is used instead of erroring.
+    rangeMedia.prepareRangeMedia = async (variant) => {
+      if (variant.codec === 'h264') throw new Error('h264 cdn down');
+      return { size: 10, bytes: 10, codec: variant.codec, read: async function* () { yield Buffer.alloc(10); } };
+    };
+    const fallbackPlan = await service.getStreamingPlan('124', 'auto', new AbortController().signal);
+    assert.equal(fallbackPlan.codec, 'hevc');
+  } finally {
+    service.shutdown();
+    appSource.fetchAppPlayUrl = originalFetch;
+    rangeMedia.prepareRangeMedia = originalPrepare;
+  }
+});

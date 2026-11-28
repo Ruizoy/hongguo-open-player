@@ -656,7 +656,19 @@ const app = createApp({
       }
     }
 
-    const hevcSupported = ref(probeHevcSupportSync());
+    function readHevcUnsupportedFlag() {
+      try { return typeof localStorage !== 'undefined' && localStorage.getItem('hg-hevc-unsupported') === '1'; } catch (_) { return false; }
+    }
+    function persistHevcUnsupported() {
+      try { if (typeof localStorage !== 'undefined') localStorage.setItem('hg-hevc-unsupported', '1'); } catch (_) { /* storage unavailable */ }
+    }
+    function markHevcUnsupported(reason) {
+      hevcSupported.value = false;
+      persistHevcUnsupported();
+      if (reason) reportClientLog('WARN', reason + '，已自动切换至兼容片源（hevc=0）并记住此设置');
+    }
+
+    const hevcSupported = ref(readHevcUnsupportedFlag() ? false : probeHevcSupportSync());
     let runtimeHevcFallbackTriggered = false;
 
     if (hevcSupported.value && typeof navigator !== 'undefined' && typeof navigator.mediaCapabilities?.decodingInfo === 'function') {
@@ -672,6 +684,7 @@ const app = createApp({
       }).then(info => {
         if (info && info.supported === false) {
           hevcSupported.value = false;
+          persistHevcUnsupported();
         }
       }).catch(() => {});
     }
@@ -1742,6 +1755,8 @@ const app = createApp({
       }
       for (const url of [
         'https://cdn.jsdelivr.net/gh/Ruizoy/hongguo-open-player@main/latest.json',
+        'https://fastly.jsdelivr.net/gh/Ruizoy/hongguo-open-player@main/latest.json',
+        'https://gcore.jsdelivr.net/gh/Ruizoy/hongguo-open-player@main/latest.json',
         'https://raw.githubusercontent.com/Ruizoy/hongguo-open-player/main/latest.json',
       ]) {
         const res = await fetch(url, { cache: 'no-store' }).catch(() => null);
@@ -1754,8 +1769,18 @@ const app = createApp({
       if (!versionRes.ok) throw new Error('version unavailable');
       const { version } = await versionRes.json();
       if (!version) throw new Error('version unavailable');
-      const latest = await fetchLatestInfo();
-      return { version, latest };
+      try {
+        const latest = await fetchLatestInfo();
+        return { version, latest };
+      } catch (_) {
+        // 渲染层直连失败时改走本地服务端代查（另一条网络路径）兜底
+        const checkRes = await fetch('/api/system/update/check', { cache: 'no-store' }).catch(() => null);
+        if (checkRes && checkRes.ok) {
+          const data = await checkRes.json();
+          if (data && data.latest) return { version, latest: data.latest };
+        }
+        throw new Error('latest unavailable');
+      }
     }
     async function checkForUpdate() {
       try {
@@ -1835,27 +1860,6 @@ const app = createApp({
         notify('自动更新失败：' + updateError.value + '，可改用手动下载');
       }
     }
-    const updateCheckState = ref('idle'); // idle | checking | latest | available | error
-    const updateCheckMessage = ref('');
-    async function checkForUpdateManual() {
-      updateCheckState.value = 'checking';
-      updateCheckMessage.value = '';
-      try {
-        const { version, latest } = await queryUpdate();
-        if (latest && latest.version && latest.zip && isNewerVersion(latest.version, version)) {
-          updateInfo.value = { version: latest.version, zip: latest.zip, notes: latest.notes || '' };
-          updateCheckState.value = 'available';
-          updateCheckMessage.value = '发现新版本 v' + latest.version;
-        } else {
-          updateCheckState.value = 'latest';
-          updateCheckMessage.value = '已是最新版本（v' + version + '）';
-        }
-      } catch (_) {
-        updateCheckState.value = 'error';
-        updateCheckMessage.value = '检查失败，请确认网络后重试';
-      }
-    }
-
     // Anime4K 2x 画质增强：WebGPU 实时超分，只增强播放画面，不影响片源与下载
     const enhanceEnabled = ref(false);
     const enhanceActive = ref(false);
@@ -2003,6 +2007,7 @@ const app = createApp({
       isBuffering.value = true;
       reportClientLog('WARN', '检测到视频画面尺寸为 0x0，当前环境可能不支持 HEVC 解码，自动切换至兼容片源或转码播放');
       hevcSupported.value = false;
+      persistHevcUnsupported();
       if (typeof nextTick === 'function') {
         nextTick(() => {
           videoEl.value?.play?.().catch(() => {});
@@ -2115,6 +2120,19 @@ const app = createApp({
       }
       if (code !== 4) reportClientLog('ERROR', `播放器解码/渲染报错: code=${code}, message=${message}`);
       if (code === 3) {
+        // 解码失败且当前仍按「支持 HEVC」取源：探活（canPlayType/MediaCapabilities）在部分
+        // Windows 环境会误报支持，真实解码错误才是准信。自动改走兼容片源重试一次并持久
+        // 记住，避免每集重复失败；已在兼容模式下仍失败才展示提示。
+        if (hevcSupported.value && !runtimeHevcFallbackTriggered) {
+          runtimeHevcFallbackTriggered = true;
+          markHevcUnsupported('视频解码失败（code=3），判定当前环境不支持 HEVC 解码');
+          videoErrorMessage.value = '';
+          isBuffering.value = true;
+          if (typeof nextTick === 'function') {
+            nextTick(() => { videoEl.value?.play?.().catch(() => {}); });
+          }
+          return;
+        }
         videoErrorMessage.value = '视频解码失败；请重试或更换分集，Windows 用户请确认已安装 HEVC 视频扩展';
       } else if (code === 4) {
         videoErrorMessage.value = '视频源加载或格式异常；请检查网络/代理设置，或重试切换分集';
@@ -2503,9 +2521,6 @@ const app = createApp({
       updateProgress,
       updateError,
       startAutoUpdate,
-      updateCheckState,
-      updateCheckMessage,
-      checkForUpdateManual,
       checkForUpdateFromMenu,
       enhanceCanvas,
       enhanceEnabled,

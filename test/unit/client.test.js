@@ -1054,7 +1054,14 @@ test('onVideoError displays custom stream error when probe reports other server 
   await state.onVideoError();
   assert.equal(state.videoErrorMessage.value, '自定义片源解析失败；请检查网络或重试切换分集');
 
-  // Code 3 HEVC test
+  // Code 3 HEVC test: first decode error while HEVC is assumed supported must
+  // auto-fallback to hevc=0 (no error overlay); a second one shows the hint.
+  state.videoEl.value = { error: { code: 3, message: 'Decode error' }, play: async () => {} };
+  await state.onVideoError();
+  assert.equal(state.hevcSupported.value, false);
+  assert.equal(state.videoErrorMessage.value, '');
+  assert.match(state.currentStreamUrl.value, /[?&]hevc=0(?:&|$)/);
+
   state.videoEl.value = { error: { code: 3, message: 'Decode error' } };
   await state.onVideoError();
   assert.match(state.videoErrorMessage.value, /HEVC 视频扩展/);
