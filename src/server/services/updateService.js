@@ -273,6 +273,23 @@ function createUpdateService(deps = {}) {
       state = { ...state, phase: 'manual' };
       return getState();
     }
+    // A previous attempt may have left the fully downloaded package in the
+    // cache (e.g. the install step failed). If it still matches the freshly
+    // fetched size + SHA-256, reuse it instead of downloading 200 MB again.
+    const cacheDir = path.join(tmpRoot, `hongguo-update-${latest.version}`);
+    const cacheZip = path.join(cacheDir, 'update.zip');
+    try {
+      const stat = await fs.promises.stat(cacheZip);
+      if (stat.isFile() && (!pkg.size || stat.size === pkg.size)) {
+        const digest = pkg.sha256 ? await sha256File(cacheZip) : '';
+        if (!pkg.sha256 || digest.toLowerCase() === pkg.sha256.toLowerCase()) {
+          pending = { latest, zipPath: cacheZip, dir: cacheDir, kind: pkg.kind };
+          state = { ...state, phase: 'ready', progress: 100, downloaded: stat.size };
+          logger.info('Update', `发现已下载的更新包 v${latest.version}，校验通过，跳过下载`);
+          return getState();
+        }
+      }
+    } catch (_) { /* no usable cache — download as usual */ }
     running = runDownload(latest, pkg)
       .catch(error => {
         logger.error('Update', `更新下载失败: ${error.message}`);
@@ -326,12 +343,21 @@ function createUpdateService(deps = {}) {
 
   function cleanupOldFiles() {
     try {
-      for (const entry of fs.readdirSync(tmpRoot, { withFileTypes: true })) {
-        if (!entry.isDirectory() || !entry.name.startsWith('hongguo-update-')) continue;
-        const dir = path.join(tmpRoot, entry.name);
-        try { fs.rmSync(path.join(dir, 'update.zip'), { force: true }); } catch (_) { /* ignore */ }
+      const cacheDirs = fs.readdirSync(tmpRoot, { withFileTypes: true })
+        .filter(e => e.isDirectory() && e.name.startsWith('hongguo-update-'))
+        .map(e => {
+          const dir = path.join(tmpRoot, e.name);
+          let mtime = 0;
+          try { mtime = fs.statSync(dir).mtimeMs; } catch (_) { /* ignore */ }
+          return { dir, mtime };
+        })
+        .sort((a, b) => b.mtime - a.mtime);
+      cacheDirs.forEach(({ dir }, idx) => {
+        if (idx > 0) {
+          try { fs.rmSync(path.join(dir, 'update.zip'), { force: true }); } catch (_) { /* ignore */ }
+        }
         try { fs.rmSync(path.join(dir, 'staging'), { recursive: true, force: true }); } catch (_) { /* ignore */ }
-      }
+      });
     } catch (_) { /* no temp root to sweep */ }
     if (!supportsAutoInstall()) return 0;
     return removeOldFiles(path.dirname(execPath));

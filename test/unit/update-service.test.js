@@ -210,14 +210,19 @@ test('copyTreeOver renames a blocked destination aside and installs the new file
   assert.ok(fs.existsSync(path.join(dstDir, 'resources', 'app.asar.hg-old')));
 });
 
-test('cleanupOldFiles sweeps stale update caches but keeps result files', () => {
+test('cleanupOldFiles sweeps stale update caches but keeps the newest zip for reuse', () => {
   const { execPath } = makeFakeInstall();
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'hg-tmp-'));
-  const cacheDir = path.join(tmpRoot, 'hongguo-update-9.9.9');
-  fs.mkdirSync(path.join(cacheDir, 'staging'), { recursive: true });
-  fs.writeFileSync(path.join(cacheDir, 'update.zip'), 'zip');
-  fs.writeFileSync(path.join(cacheDir, 'staging', 'x'), 'x');
-  fs.writeFileSync(path.join(cacheDir, 'update-result.json'), JSON.stringify({ ok: true, version: '9.9.9', message: 'ok', time: 't' }));
+  const oldDir = path.join(tmpRoot, 'hongguo-update-9.9.8');
+  const newDir = path.join(tmpRoot, 'hongguo-update-9.9.9');
+  for (const dir of [oldDir, newDir]) {
+    fs.mkdirSync(path.join(dir, 'staging'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'update.zip'), 'zip');
+    fs.writeFileSync(path.join(dir, 'staging', 'x'), 'x');
+    fs.writeFileSync(path.join(dir, 'update-result.json'), JSON.stringify({ ok: true, version: '9.9.9', message: 'ok', time: 't' }));
+  }
+  const past = new Date(Date.now() - 60000);
+  fs.utimesSync(oldDir, past, past);
   const service = createUpdateService({
     fetchImpl: async () => { throw new Error('not used'); },
     platform: 'win32',
@@ -227,9 +232,12 @@ test('cleanupOldFiles sweeps stale update caches but keeps result files', () => 
     quitImpl: () => {},
   });
   service.cleanupOldFiles();
-  assert.equal(fs.existsSync(path.join(cacheDir, 'update.zip')), false);
-  assert.equal(fs.existsSync(path.join(cacheDir, 'staging')), false);
-  assert.equal(fs.existsSync(path.join(cacheDir, 'update-result.json')), true);
+  assert.equal(fs.existsSync(path.join(oldDir, 'update.zip')), false);
+  assert.equal(fs.existsSync(path.join(oldDir, 'staging')), false);
+  assert.equal(fs.existsSync(path.join(oldDir, 'update-result.json')), true);
+  assert.equal(fs.existsSync(path.join(newDir, 'update.zip')), true);
+  assert.equal(fs.existsSync(path.join(newDir, 'staging')), false);
+  assert.equal(fs.existsSync(path.join(newDir, 'update-result.json')), true);
 });
 
 test('pickUpdatePackage prefers the patch for eligible installs and falls back otherwise', () => {
@@ -304,4 +312,42 @@ test('patch flow downloads only the small package and replaces just app.asar', a
   assert.equal(applied.phase, 'done');
   assert.equal(fs.readFileSync(path.join(installDir, 'resources', 'app.asar'), 'utf8'), 'patched-asar');
   assert.equal(fs.readFileSync(execPath, 'utf8'), 'exe');
+});
+
+test('start reuses a verified cached package instead of downloading again', async () => {
+  const zip = new AdmZip();
+  zip.addFile('红果开源播放器.exe', Buffer.from('new-exe'));
+  zip.addFile('resources/app.asar', Buffer.from('new-asar'));
+  const zipBytes = zip.toBuffer();
+  const latest = {
+    version: '9.9.9',
+    zipDirect: 'https://drive.usercontent.google.com/download?id=abc&export=download&confirm=t',
+    size: zipBytes.length,
+    sha256: crypto.createHash('sha256').update(zipBytes).digest('hex'),
+  };
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'hg-tmp-'));
+  const cacheDir = path.join(tmpRoot, 'hongguo-update-9.9.9');
+  fs.mkdirSync(cacheDir, { recursive: true });
+  fs.writeFileSync(path.join(cacheDir, 'update.zip'), zipBytes);
+  const fetchImpl = async (url) => {
+    if (String(url).includes('api.github.com')) {
+      return { ok: true, json: async () => ({ content: Buffer.from(JSON.stringify(latest), 'utf8').toString('base64') }) };
+    }
+    throw new Error('the zip must not be downloaded again');
+  };
+  const { installDir } = makeFakeInstall();
+  const service = createUpdateService({
+    fetchImpl,
+    platform: 'win32',
+    execPath: path.join(installDir, '红果开源播放器.exe'),
+    tmpRoot,
+    currentVersion: '1.0.0',
+    quitImpl: () => {},
+    quitDelayMs: 5,
+  });
+  const started = await service.start();
+  assert.equal(started.phase, 'ready');
+  const applied = await service.apply();
+  assert.equal(applied.phase, 'done');
+  assert.equal(fs.readFileSync(path.join(installDir, 'resources', 'app.asar'), 'utf8'), 'new-asar');
 });
