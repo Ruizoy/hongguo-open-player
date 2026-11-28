@@ -73,32 +73,71 @@ function psQuote(value) {
 
 // The helper runs after the app exits. It must not depend on the app
 // directory still being intact, so it lives in the update temp folder.
-function buildUpdaterScript({ pid, zipPath, stagingDir, installDir, exeName, logPath }) {
+function buildUpdaterScript({ pid, zipPath, stagingDir, installDir, exeName, logPath, version = '', resultPath = '' }) {
+  const result = resultPath || String(logPath).replace(/update\.log$/, 'update-result.json');
+  const exePath = `${String(installDir).replace(/[\\/]+$/, '')}\\${exeName}`;
   const lines = [
     "$ErrorActionPreference = 'Stop'",
     `$log = ${psQuote(logPath)}`,
     'function Log($m) { Add-Content -LiteralPath $log -Value ("{0} {1}" -f (Get-Date -Format \'yyyy-MM-dd HH:mm:ss\'), $m) -Encoding UTF8 }',
+    `$resultPath = ${psQuote(result)}`,
+    'function Write-Result($ok, $msg) { try { @{ ok = $ok; version = ' + psQuote(version) + '; message = $msg; time = (Get-Date -Format \'yyyy-MM-dd HH:mm:ss\') } | ConvertTo-Json | Set-Content -LiteralPath $resultPath -Encoding UTF8 } catch {} }',
     'try {',
     "  Log 'updater started'",
     `  Wait-Process -Id ${Number(pid)} -ErrorAction SilentlyContinue`,
     '  Start-Sleep -Seconds 1',
+    // The app has exited, but AV/indexing can keep the exe locked briefly;
+    // wait until it opens read-write (max ~30s) before copying over it.
+    `  $exe = ${psQuote(exePath)}`,
+    '  for ($i = 0; $i -lt 30; $i++) {',
+    '    try { $fs = [System.IO.File]::Open($exe, \'Open\', \'ReadWrite\', \'None\'); $fs.Close(); break }',
+    '    catch { Start-Sleep -Seconds 1 }',
+    '  }',
     `  $staging = ${psQuote(stagingDir)}`,
     '  if (Test-Path $staging) { Remove-Item $staging -Recurse -Force }',
     '  New-Item -ItemType Directory -Path $staging -Force | Out-Null',
     `  Expand-Archive -LiteralPath ${psQuote(zipPath)} -DestinationPath $staging -Force`,
-    `  robocopy $staging ${psQuote(installDir)} /E /IS /R:3 /W:2 /NFL /NDL /NJH /NJS | Out-Null`,
+    `  robocopy $staging ${psQuote(installDir)} /E /IS /R:10 /W:3 /NFL /NDL /NJH /NJS | Out-Null`,
     '  if ($LASTEXITCODE -ge 8) { throw "robocopy failed with exit code $LASTEXITCODE" }',
+    // Verify the payload actually landed: the installed app.asar must hash
+    // identically to the staged one, otherwise report failure honestly.
+    `  $stagedAsar = Join-Path $staging 'resources\\app.asar'`,
+    `  $installedAsar = Join-Path ${psQuote(installDir)} 'resources\\app.asar'`,
+    '  if ((Get-FileHash $stagedAsar).Hash -ne (Get-FileHash $installedAsar).Hash) { throw \'app.asar verification failed after copy\' }',
     "  Log 'update installed'",
+    "  Write-Result $true 'ok'",
     '} catch {',
     '  Log ("update failed: " + $_.Exception.Message)',
+    '  Write-Result $false $_.Exception.Message',
     '} finally {',
     // The script always targets Windows, so join with a backslash even if
     // this code is ever generated or tested on another platform.
-    `  Start-Process -FilePath ${psQuote(`${String(installDir).replace(/[\\/]+$/, '')}\\${exeName}`)}`,
+    `  Start-Process -FilePath ${psQuote(exePath)}`,
     '}',
     '',
   ];
   return lines.join('\r\n');
+}
+
+function scanLastUpdateResult(root) {
+  try {
+    const entries = fs.readdirSync(root, { withFileTypes: true })
+      .filter(e => e.isDirectory() && e.name.startsWith('hongguo-update-'));
+    let best = null;
+    for (const entry of entries) {
+      const file = path.join(root, entry.name, 'update-result.json');
+      try {
+        const stat = fs.statSync(file);
+        if (best && stat.mtimeMs <= best.mtimeMs) continue;
+        const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+        best = { ok: data.ok === true, version: String(data.version || ''), message: String(data.message || ''), time: String(data.time || ''), mtimeMs: stat.mtimeMs };
+      } catch (_) { /* no result recorded in this dir */ }
+    }
+    if (best) delete best.mtimeMs;
+    return best;
+  } catch (_) {
+    return null;
+  }
 }
 
 function defaultQuit() {
@@ -226,7 +265,7 @@ function createUpdateService(deps = {}) {
     const stagingDir = path.join(pending.dir, 'staging');
     const logPath = path.join(pending.dir, 'update.log');
     const scriptPath = path.join(pending.dir, 'update.ps1');
-    const script = buildUpdaterScript({ pid, zipPath: pending.zipPath, stagingDir, installDir, exeName, logPath });
+    const script = buildUpdaterScript({ pid, zipPath: pending.zipPath, stagingDir, installDir, exeName, logPath, version: pending.latest.version, resultPath: path.join(pending.dir, 'update-result.json') });
     // PowerShell 5.1 needs a BOM to read non-ASCII (Chinese) paths correctly.
     await fs.promises.writeFile(scriptPath, '﻿' + script, 'utf8');
     state = { ...state, phase: 'applying' };
@@ -235,11 +274,11 @@ function createUpdateService(deps = {}) {
       ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', scriptPath],
       { detached: true, stdio: 'ignore', windowsHide: true });
     child.unref?.();
-    setTimeout(() => { try { quitImpl(); } catch (_) {} }, 600);
+    setTimeout(() => { try { quitImpl(); } catch (_) {} }, 3000);
     return getState();
   }
 
-  return { getState, start, apply, fetchLatest, supportsAutoInstall };
+  return { getState, start, apply, fetchLatest, supportsAutoInstall, readLastUpdateResult: () => scanLastUpdateResult(tmpRoot) };
 }
 
 const updateService = createUpdateService();
@@ -252,5 +291,6 @@ module.exports = {
   isAllowedDownloadUrl,
   sha256File,
   buildUpdaterScript,
+  scanLastUpdateResult,
   LATEST_URLS,
 };

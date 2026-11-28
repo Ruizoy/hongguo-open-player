@@ -104,6 +104,12 @@ app.get('/api/system/update/status', (_req, res) => {
   res.json(updateService.getState());
 });
 
+// 上次自动更新的结果（由安装脚本写入临时目录的结果文件）：成功/失败都要让用户看见，不再无声失败。
+app.get('/api/system/update/result', (_req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json({ result: updateService.readLastUpdateResult() });
+});
+
 app.post('/api/system/update/start', async (_req, res) => {
   try {
     res.json(await updateService.start());
