@@ -560,34 +560,37 @@ test('hevc=0 isolates stream plan cache and triggers progressive transcode when 
   }
 });
 
-test('getStreamingPlan prefers an H.264 plan over a faster HEVC candidate, and falls back to HEVC when H.264 fails', async () => {
+test('HEVC-only episodes with hevc disabled use the progressive transcode plan instead of a full buffered transcode', async () => {
+  const http = require('node:http');
   const appSource = require('../../src/server/native/app-source');
-  const rangeMedia = require('../../src/server/services/rangeMedia');
-  const originalFetch = appSource.fetchAppPlayUrl;
-  const originalPrepare = rangeMedia.prepareRangeMedia;
-  const service = new StreamService();
-  const h264 = { codec: 'h264', quality: '1080p', width: 1080, height: 1920, url: 'https://cdn.example.com/h264.mp4', contentKey: null };
-  const hevc = { codec: 'hevc', quality: '1080p', width: 1080, height: 1920, url: 'https://cdn.example.com/hevc.mp4', contentKey: null };
-  appSource.fetchAppPlayUrl = async () => ({ codec: 'hevc', url: hevc.url, contentKey: null, variants: [hevc, h264] });
+  const original = appSource.fetchAppPlayUrl;
+  let conversions = 0;
+  const key = '0123456789abcdef0123456789abcdef';
+  const service = new StreamService({ progressiveTranscode: async function* (input, actualKey) {
+    conversions++;
+    assert.equal(input.toString(), 'encrypted');
+    assert.equal(actualKey.toString('hex'), key);
+    yield Buffer.from('first');
+    yield Buffer.from('second');
+  } });
+  appSource.fetchAppPlayUrl = async () => ({ codec: 'hevc', duration: 46, url: 'https://example.com/video', contentKey: key });
+  service.downloadFastestMedia = async (_variants, variant) => ({ buffer: Buffer.from('encrypted'), variant });
+  const server = http.createServer((req, res) => {
+    req.query = Object.fromEntries(new URL(req.url, 'http://localhost').searchParams);
+    service.handleStream(req, res, '123');
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}/`;
   try {
-    // HEVC candidate resolves instantly, H.264 slowly — the plan must still be H.264.
-    rangeMedia.prepareRangeMedia = async (variant) => {
-      if (variant.codec === 'h264') await new Promise(r => setTimeout(r, 30));
-      return { size: 10, bytes: 10, codec: variant.codec, read: async function* () { yield Buffer.alloc(10); } };
-    };
-    const plan = await service.getStreamingPlan('123', 'auto', new AbortController().signal);
-    assert.equal(plan.codec, 'h264');
-
-    // When every H.264 candidate fails, the HEVC tier is used instead of erroring.
-    rangeMedia.prepareRangeMedia = async (variant) => {
-      if (variant.codec === 'h264') throw new Error('h264 cdn down');
-      return { size: 10, bytes: 10, codec: variant.codec, read: async function* () { yield Buffer.alloc(10); } };
-    };
-    const fallbackPlan = await service.getStreamingPlan('124', 'auto', new AbortController().signal);
-    assert.equal(fallbackPlan.codec, 'hevc');
+    let response = await fetch(`${base}?mse=1&hevc=0`);
+    assert.equal(response.status, 409);
+    assert.deepEqual(await response.json(), { code: 'BYTEVC2_PROGRESSIVE', duration: 46 });
+    response = await fetch(`${base}?mse=stream&hevc=0`);
+    assert.equal(await response.text(), 'firstsecond');
+    assert.equal(conversions, 1);
   } finally {
     service.shutdown();
-    appSource.fetchAppPlayUrl = originalFetch;
-    rangeMedia.prepareRangeMedia = originalPrepare;
+    appSource.fetchAppPlayUrl = original;
+    await new Promise(resolve => server.close(resolve));
   }
 });

@@ -656,20 +656,42 @@ const app = createApp({
       }
     }
 
-    function readHevcUnsupportedFlag() {
-      try { return typeof localStorage !== 'undefined' && localStorage.getItem('hg-hevc-unsupported') === '1'; } catch (_) { return false; }
-    }
-    function persistHevcUnsupported() {
-      try { if (typeof localStorage !== 'undefined') localStorage.setItem('hg-hevc-unsupported', '1'); } catch (_) { /* storage unavailable */ }
-    }
-    function markHevcUnsupported(reason) {
-      hevcSupported.value = false;
-      persistHevcUnsupported();
-      if (reason) reportClientLog('WARN', reason + '，已自动切换至兼容片源（hevc=0）并记住此设置');
+    // 1.0.8 曾把「不支持 HEVC」持久化到本地存储，结果 HEVC-only 的剧每集都被迫整集
+    // 转码（每集等 10–30 秒）。1.0.9 改为按集兜底，这里清掉旧版留下的标记。
+    try { if (typeof localStorage !== 'undefined') localStorage.removeItem('hg-hevc-unsupported'); } catch (_) { /* ignore */ }
+
+    const hevcSupported = ref(probeHevcSupportSync());
+    let runtimeHevcFallbackTriggered = false;
+    // 本次运行中已确认解码失败、需单独走兼容片源（hevc=0）的分集 vid（不跨重启持久化）
+    const hevcFallbackVids = new Set();
+    const hevcFallbackTick = ref(0);
+    let hevcPrefetchTimer = null;
+
+    function currentVid() {
+      return activeEpisodes.value.find(e => e.vid_index === activeEpisodeIndex.value)?.vid || '';
     }
 
-    const hevcSupported = ref(readHevcUnsupportedFlag() ? false : probeHevcSupportSync());
-    let runtimeHevcFallbackTriggered = false;
+    function addHevcFallbackVid(vid) {
+      if (vid && !hevcFallbackVids.has(vid)) { hevcFallbackVids.add(vid); hevcFallbackTick.value++; }
+    }
+
+    // 某集解码失败 → 只给这一集切兼容片源，并提前在后台转码下一集，切换时秒开
+    function engageHevcFallback(reason) {
+      const vid = currentVid();
+      addHevcFallbackVid(vid);
+      if (reason) reportClientLog('WARN', reason + '，本集已自动切换至兼容片源（hevc=0）');
+      if (vid) scheduleNextTranscodePrefetch();
+    }
+
+    function scheduleNextTranscodePrefetch() {
+      if (hevcPrefetchTimer) clearTimeout(hevcPrefetchTimer);
+      hevcPrefetchTimer = setTimeout(() => {
+        hevcPrefetchTimer = null;
+        const next = activeEpisodes.value.find(ep => ep.vid_index === activeEpisodeIndex.value + 1);
+        if (next?.vid) fetch(`/api/prefetch/${encodeURIComponent(next.vid)}?full=1&hevc=0`, { method: 'POST' }).catch(() => {});
+      }, 20000);
+      hevcPrefetchTimer?.unref?.();
+    }
 
     if (hevcSupported.value && typeof navigator !== 'undefined' && typeof navigator.mediaCapabilities?.decodingInfo === 'function') {
       navigator.mediaCapabilities.decodingInfo({
@@ -684,7 +706,6 @@ const app = createApp({
       }).then(info => {
         if (info && info.supported === false) {
           hevcSupported.value = false;
-          persistHevcUnsupported();
         }
       }).catch(() => {});
     }
@@ -700,7 +721,8 @@ const app = createApp({
       const nextList = [nextEp1?.vid, nextEp2?.vid, nextEp3?.vid].filter(Boolean);
       const params = [];
       if (window.Bytevc2Stream?.supported()) params.push('mse=1');
-      if (!hevcSupported.value) params.push('hevc=0');
+      void hevcFallbackTick.value; // 订阅按集兜底集合的变化
+      if (!hevcSupported.value || hevcFallbackVids.has(ep.vid)) params.push('hevc=0');
       if (nextEp1?.vid) params.push(`next_vid=${encodeURIComponent(nextEp1.vid)}`);
       if (nextList.length > 1) params.push(`next_vids=${encodeURIComponent(nextList.join(','))}`);
       if (streamRefreshTick.value > 0) params.push(`refresh=${streamRefreshTick.value}`);
@@ -1455,6 +1477,7 @@ const app = createApp({
       bytevc2FallbackActive = false;
       runtimeHevcFallbackTriggered = false;
       lastNearEndPrefetch = 0;
+      if (hevcPrefetchTimer) { clearTimeout(hevcPrefetchTimer); hevcPrefetchTimer = null; }
       stopDanmakuAnimation();
       danmakuKey = '';
       progressReady = false;
@@ -2006,8 +2029,8 @@ const app = createApp({
       if (Number(video.currentTime) > 0) pendingResumeSec = Number(video.currentTime);
       isBuffering.value = true;
       reportClientLog('WARN', '检测到视频画面尺寸为 0x0，当前环境可能不支持 HEVC 解码，自动切换至兼容片源或转码播放');
-      hevcSupported.value = false;
-      persistHevcUnsupported();
+      addHevcFallbackVid(currentVid());
+      scheduleNextTranscodePrefetch();
       if (typeof nextTick === 'function') {
         nextTick(() => {
           videoEl.value?.play?.().catch(() => {});
@@ -2089,6 +2112,9 @@ const app = createApp({
             const queryParams = [];
             if (followVids.length) queryParams.push(`next_vids=${encodeURIComponent(followVids.join(','))}`);
             if (!hevcSupported.value) queryParams.push('hevc=0');
+            // 当前集在走转码兜底时，让服务端把下一集整集提前转好，切换秒开
+            const curVid = activeEpisodes.value.find(ep => ep.vid_index === activeEpisodeIndex.value)?.vid;
+            if (!hevcSupported.value || (curVid && hevcFallbackVids.has(curVid))) queryParams.push('full=1');
             const query = queryParams.length ? `?${queryParams.join('&')}` : '';
             fetch(`/api/prefetch/${encodeURIComponent(next.vid)}${query}`, { method: 'POST' }).catch(() => {});
           }
@@ -2120,12 +2146,13 @@ const app = createApp({
       }
       if (code !== 4) reportClientLog('ERROR', `播放器解码/渲染报错: code=${code}, message=${message}`);
       if (code === 3) {
-        // 解码失败且当前仍按「支持 HEVC」取源：探活（canPlayType/MediaCapabilities）在部分
-        // Windows 环境会误报支持，真实解码错误才是准信。自动改走兼容片源重试一次并持久
-        // 记住，避免每集重复失败；已在兼容模式下仍失败才展示提示。
-        if (hevcSupported.value && !runtimeHevcFallbackTriggered) {
+        // 解码失败且本集仍在走 HEVC 片源：只给这一集改走兼容片源重试（服务端走渐进
+        // 转码，几秒起播），并预转码下一集；不全局禁用 HEVC——全局禁用会让 HEVC-only
+        // 的剧每集都整集转码、等 10–30 秒。本集已在兼容模式下仍失败才展示提示。
+        const vid = currentVid();
+        if (hevcSupported.value && !runtimeHevcFallbackTriggered && vid && !hevcFallbackVids.has(vid)) {
           runtimeHevcFallbackTriggered = true;
-          markHevcUnsupported('视频解码失败（code=3），判定当前环境不支持 HEVC 解码');
+          engageHevcFallback('视频解码失败（code=3），判定本集片源编码与当前环境不兼容');
           videoErrorMessage.value = '';
           isBuffering.value = true;
           if (typeof nextTick === 'function') {

@@ -1054,12 +1054,20 @@ test('onVideoError displays custom stream error when probe reports other server 
   await state.onVideoError();
   assert.equal(state.videoErrorMessage.value, '自定义片源解析失败；请检查网络或重试切换分集');
 
-  // Code 3 HEVC test: first decode error while HEVC is assumed supported must
-  // auto-fallback to hevc=0 (no error overlay); a second one shows the hint.
+  // Code 3 HEVC test: first decode error on an episode must auto-fallback THAT
+  // episode to hevc=0 (no error overlay, HEVC stays enabled globally); a second
+  // decode error on the same episode shows the hint.
   state.videoEl.value = { error: { code: 3, message: 'Decode error' }, play: async () => {} };
   await state.onVideoError();
-  assert.equal(state.hevcSupported.value, false);
+  assert.equal(state.hevcSupported.value, true);
   assert.equal(state.videoErrorMessage.value, '');
+  assert.match(state.currentStreamUrl.value, /[?&]hevc=0(?:&|$)/);
+
+  // The fallback is per-episode: another episode still streams with HEVC allowed.
+  state.activeEpisodes.value = [{ vid: 'vid-456', vid_index: 1 }, { vid: 'vid-789', vid_index: 2 }];
+  state.activeEpisodeIndex.value = 2;
+  assert.doesNotMatch(state.currentStreamUrl.value, /[?&]hevc=0(?:&|$)/);
+  state.activeEpisodeIndex.value = 1;
   assert.match(state.currentStreamUrl.value, /[?&]hevc=0(?:&|$)/);
 
   state.videoEl.value = { error: { code: 3, message: 'Decode error' } };
@@ -1712,7 +1720,8 @@ test('client falls back to hevc=0 when runtime onCanPlay reports 0x0 video dimen
     pause() {}
   };
   state.onCanPlay();
-  assert.equal(state.hevcSupported.value, false);
+  // Per-episode fallback: HEVC stays enabled globally, only this episode goes hevc=0
+  assert.equal(state.hevcSupported.value, true);
   assert.match(state.currentStreamUrl.value, /hevc=0/);
   assert.equal(playCalls, 1);
 
