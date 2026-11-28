@@ -1,6 +1,6 @@
 {
   "name": "hongguo-open-player",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "红果开源播放器原生桌面版 (支持 macOS / Windows 跨平台原生应用 / 实时流式解密 / 沉浸式竖屏观影)",
   "main": "src/electron/main.js",
   "repository": {
@@ -10,6 +10,7 @@
   "author": "",
   "license": "GPL-3.0-only",
   "dependencies": {
+    "adm-zip": "^0.6.1",
     "axios": "^1.21.0",
     "express": "^5.3.0",
     "openhongguo": "^0.4.1",
