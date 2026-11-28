@@ -145,6 +145,57 @@ function removeOldFiles(dir) {
   return removed;
 }
 
+// Extract a zip by hand: adm-zip is used only to parse/decompress, every
+// file is written with fs.writeFileSync. adm-zip's own writeFileTo has a
+// trap on Windows — when openSync fails it assumes a permissions problem
+// and chmodSyncs the (nonexistent) file, surfacing a misleading ENOENT
+// that hides the real error; writing ourselves also allows a short retry
+// for transient locks (AV scanners briefly hold new files in cache dirs).
+function sleepSync(ms) {
+  try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, ms); } catch (_) { /* ignore */ }
+}
+
+function writeFileWithRetry(file, data) {
+  let lastError = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try { fs.writeFileSync(file, data); return; }
+    catch (error) { lastError = error; sleepSync(400); }
+  }
+  throw lastError;
+}
+
+function extractZipTo(zipPath, destDir) {
+  let AdmZip;
+  try { AdmZip = require('adm-zip'); } catch (_) {
+    throw new Error('缺少解压组件，无法自动安装，请改用手动下载');
+  }
+  const zip = new AdmZip(zipPath);
+  for (const entry of zip.getEntries()) {
+    const target = path.join(destDir, entry.entryName);
+    const rel = path.relative(destDir, target);
+    if (rel.startsWith('..') || path.isAbsolute(rel)) continue; // zip-slip guard
+    if (entry.isDirectory) {
+      fs.mkdirSync(target, { recursive: true });
+      continue;
+    }
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    writeFileWithRetry(target, entry.getData());
+  }
+}
+
+// The update cache lives in the app's own data dir when running under
+// Electron: %TEMP% proved hostile on the user's PC (a helper script was
+// blocked there and file creation got interfered with), while the app
+// data dir is written by the app all the time without incident.
+function defaultCacheRoot() {
+  try {
+    const electron = require('electron');
+    const userData = electron?.app?.getPath?.('userData');
+    if (userData) return path.join(userData, 'update-cache');
+  } catch (_) { /* not running under Electron (dev/CLI/tests) */ }
+  return os.tmpdir();
+}
+
 function scanLastUpdateResult(root) {
   try {
     const entries = fs.readdirSync(root, { withFileTypes: true })
@@ -178,7 +229,7 @@ function createUpdateService(deps = {}) {
   const fetchImpl = deps.fetchImpl || ((...args) => globalThis.fetch(...args));
   const platform = deps.platform || process.platform;
   const execPath = deps.execPath || process.execPath;
-  const tmpRoot = deps.tmpRoot || os.tmpdir();
+  const tmpRoot = deps.tmpRoot || defaultCacheRoot();
   const quitImpl = deps.quitImpl || defaultQuit;
   const quitDelayMs = deps.quitDelayMs ?? 2500;
   const currentVersion = deps.currentVersion || require('../../../package.json').version;
@@ -186,6 +237,7 @@ function createUpdateService(deps = {}) {
   let state = { phase: 'idle', version: '', progress: 0, downloaded: 0, total: 0, error: '' };
   let pending = null;
   let running = null;
+  let applying = false;
 
   function getState() {
     return { ...state, currentVersion };
@@ -300,9 +352,11 @@ function createUpdateService(deps = {}) {
   }
 
   async function apply() {
+    if (applying) return getState();
     if (state.phase !== 'ready' || !pending) {
       throw Object.assign(new Error('更新包尚未下载完成'), { code: 'UPDATE_NOT_READY' });
     }
+    applying = true;
     const installDir = path.dirname(execPath);
     const exeName = path.basename(execPath);
     const stagingDir = path.join(pending.dir, 'staging');
@@ -310,13 +364,9 @@ function createUpdateService(deps = {}) {
     state = { ...state, phase: 'applying' };
     logger.info('Update', `开始安装更新 v${version}，安装目录: ${installDir}`);
     try {
-      let AdmZip;
-      try { AdmZip = require('adm-zip'); } catch (_) {
-        throw new Error('缺少解压组件，无法自动安装，请改用手动下载');
-      }
       await fs.promises.rm(stagingDir, { recursive: true, force: true });
       await fs.promises.mkdir(stagingDir, { recursive: true });
-      new AdmZip(pending.zipPath).extractAllTo(stagingDir, true);
+      extractZipTo(pending.zipPath, stagingDir);
       if (!fs.existsSync(path.join(stagingDir, 'resources', 'app.asar')) ||
           (pending.kind !== 'patch' && !fs.existsSync(path.join(stagingDir, exeName)))) {
         throw new Error('更新包内容不完整，请改用手动下载');
@@ -337,6 +387,8 @@ function createUpdateService(deps = {}) {
       writeUpdateResultFile(pending.dir, { ok: false, version, message: error.message || '安装失败', time: formatResultTime() });
       logger.error('Update', `更新安装失败: ${error.message}`);
       state = { ...state, phase: 'error', error: error.message || '安装更新失败，请改用手动下载' };
+    } finally {
+      applying = false;
     }
     return getState();
   }
@@ -377,6 +429,7 @@ module.exports = {
   isAllowedDownloadUrl,
   sha256File,
   copyTreeOver,
+  extractZipTo,
   scanLastUpdateResult,
   LATEST_URLS,
 };

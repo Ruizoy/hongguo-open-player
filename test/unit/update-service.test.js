@@ -16,6 +16,7 @@ const {
   isAllowedDownloadUrl,
   sha256File,
   copyTreeOver,
+  extractZipTo,
   scanLastUpdateResult,
 } = require('../../src/server/services/updateService');
 
@@ -350,4 +351,16 @@ test('start reuses a verified cached package instead of downloading again', asyn
   const applied = await service.apply();
   assert.equal(applied.phase, 'done');
   assert.equal(fs.readFileSync(path.join(installDir, 'resources', 'app.asar'), 'utf8'), 'new-asar');
+});
+
+test('extractZipTo writes nested files even when the zip has no directory entries', () => {
+  const zip = new AdmZip();
+  zip.addFile('resources/app.asar', Buffer.from('asar-bytes'));
+  zip.addFile('deep/nested/file.txt', Buffer.from('hello'));
+  const zipPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'hg-zip-')), 'u.zip');
+  fs.writeFileSync(zipPath, zip.toBuffer());
+  const dest = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'hg-dest-')), 'staging');
+  extractZipTo(zipPath, dest);
+  assert.equal(fs.readFileSync(path.join(dest, 'resources', 'app.asar'), 'utf8'), 'asar-bytes');
+  assert.equal(fs.readFileSync(path.join(dest, 'deep', 'nested', 'file.txt'), 'utf8'), 'hello');
 });
