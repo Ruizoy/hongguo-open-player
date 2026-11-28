@@ -1861,8 +1861,8 @@ const app = createApp({
       if (updateInfo.value?.zip) window.open(updateInfo.value.zip, '_blank');
     }
     function dismissUpdate() { updateInfo.value = null; }
-    // 一键更新：服务端在后台下载并校验更新包，完成后自动安装并重启，全程不用手动下包解压。
-    const updatePhase = ref('idle'); // idle | downloading | verifying | ready | applying | error | manual
+    // 一键更新：服务端在后台下载并校验更新包，完成后由程序自己安装（不拉起任何外部脚本），装完自动关闭，重新打开即是新版。
+    const updatePhase = ref('idle'); // idle | downloading | verifying | ready | applying | done | error | manual
     const updateProgress = ref(0);
     const updateError = ref('');
     let updatePollTimer = null;
@@ -1878,9 +1878,18 @@ const app = createApp({
         updateProgress.value = data.progress || 0;
         if (data.phase === 'ready') {
           stopUpdatePolling();
-          notify('更新下载完成，正在安装，播放器将自动重启…');
+          notify('更新下载完成，正在安装（大约半分钟）…');
           updatePhase.value = 'applying';
-          await fetch('/api/system/update/apply', { method: 'POST' }).catch(() => {});
+          const applyRes = await fetch('/api/system/update/apply', { method: 'POST' }).catch(() => null);
+          const applyData = applyRes ? await applyRes.json().catch(() => null) : null;
+          if (applyData && applyData.phase === 'done') {
+            updatePhase.value = 'done';
+            notify('更新已安装，播放器将自动关闭，重新打开就是新版');
+          } else {
+            updatePhase.value = 'error';
+            updateError.value = (applyData && applyData.error) || '安装失败';
+            notify('自动更新失败：' + updateError.value + '，可改用手动下载');
+          }
         } else if (data.phase === 'error') {
           stopUpdatePolling();
           updateError.value = data.error || '更新失败';
@@ -1893,7 +1902,7 @@ const app = createApp({
       } catch (_) { /* 网络抖动时下一轮继续轮询 */ }
     }
     async function startAutoUpdate() {
-      if (['downloading', 'verifying', 'applying'].includes(updatePhase.value)) return;
+      if (['downloading', 'verifying', 'applying', 'done'].includes(updatePhase.value)) return;
       updateError.value = '';
       updatePhase.value = 'downloading';
       updateProgress.value = 0;

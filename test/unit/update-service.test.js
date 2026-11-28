@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const AdmZip = require('adm-zip');
 
 const {
   createUpdateService,
@@ -13,7 +14,7 @@ const {
   pickDownloadUrl,
   isAllowedDownloadUrl,
   sha256File,
-  buildUpdaterScript,
+  copyTreeOver,
   scanLastUpdateResult,
 } = require('../../src/server/services/updateService');
 
@@ -40,21 +41,6 @@ test('isAllowedDownloadUrl only allows https on trusted hosts', () => {
   assert.equal(isAllowedDownloadUrl('http://drive.google.com/file/d/1/view'), false);
   assert.equal(isAllowedDownloadUrl('https://evil.example.com/update.zip'), false);
   assert.equal(isAllowedDownloadUrl('not a url'), false);
-});
-
-test('buildUpdaterScript waits for the app, expands, robocopies and relaunches', () => {
-  const script = buildUpdaterScript({
-    pid: 4321,
-    zipPath: 'C:\\Temp\\hongguo-update-1.0.7\\update.zip',
-    stagingDir: 'C:\\Temp\\hongguo-update-1.0.7\\staging',
-    installDir: "C:\\Users\\Admin\\Desktop\\Rui's Player",
-    exeName: '红果开源播放器.exe',
-    logPath: 'C:\\Temp\\hongguo-update-1.0.7\\update.log',
-  });
-  assert.match(script, /Wait-Process -Id 4321/);
-  assert.ok(script.includes("Expand-Archive -LiteralPath 'C:\\Temp\\hongguo-update-1.0.7\\update.zip'"));
-  assert.ok(script.includes("robocopy $staging 'C:\\Users\\Admin\\Desktop\\Rui''s Player' /E /IS"));
-  assert.ok(script.includes("Start-Process -FilePath 'C:\\Users\\Admin\\Desktop\\Rui''s Player\\红果开源播放器.exe'"));
 });
 
 test('sha256File hashes file contents', async () => {
@@ -108,8 +94,16 @@ async function waitForPhase(service, phase, timeoutMs = 5000) {
   throw new Error(`phase never became ${phase}; now ${service.getState().phase} (${service.getState().error})`);
 }
 
-test('update flow downloads, verifies, and applies via the PowerShell helper', async () => {
-  const zipBytes = Buffer.from('fake zip bytes for update');
+test('update flow downloads, verifies, and self-installs over the install dir', async () => {
+  // Build a REAL zip (the installer extracts it) carrying a fake new build.
+  const stageRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'hg-stage-'));
+  const stageDir = path.join(stageRoot, 'tree');
+  fs.mkdirSync(path.join(stageDir, 'resources'), { recursive: true });
+  fs.writeFileSync(path.join(stageDir, '红果开源播放器.exe'), 'new-exe');
+  fs.writeFileSync(path.join(stageDir, 'resources', 'app.asar'), 'new-asar');
+  const zip = new AdmZip();
+  zip.addLocalFolder(stageDir);
+  const zipBytes = zip.toBuffer();
   const latest = {
     version: '9.9.9',
     zip: 'https://drive.google.com/file/d/abc/view',
@@ -117,33 +111,31 @@ test('update flow downloads, verifies, and applies via the PowerShell helper', a
     size: zipBytes.length,
     sha256: crypto.createHash('sha256').update(zipBytes).digest('hex'),
   };
-  const { root, execPath } = makeFakeInstall();
+  const { installDir, execPath } = makeFakeInstall();
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'hg-tmp-'));
-  const spawned = [];
+  let quitCalled = false;
   const service = createUpdateService({
     fetchImpl: fakeFetchFor(latest, zipBytes),
     platform: 'win32',
     execPath,
-    pid: 1234,
     tmpRoot,
     currentVersion: '1.0.0',
-    spawnImpl: (...args) => { spawned.push(args); return { unref() {} }; },
-    quitImpl: () => {},
+    quitImpl: () => { quitCalled = true; },
+    quitDelayMs: 5,
   });
   assert.equal(service.supportsAutoInstall(), true);
   const started = await service.start();
   assert.equal(started.phase, 'downloading');
   await waitForPhase(service, 'ready');
   const applied = await service.apply();
-  assert.equal(applied.phase, 'applying');
-  assert.equal(spawned.length, 1);
-  assert.equal(spawned[0][0], 'powershell.exe');
-  const scriptPath = spawned[0][1][spawned[0][1].indexOf('-File') + 1];
-  const scriptRaw = fs.readFileSync(scriptPath, 'utf8');
-  assert.equal(scriptRaw.charCodeAt(0), 0xFEFF, 'script carries a UTF-8 BOM for PowerShell 5.1');
-  assert.match(scriptRaw, /Wait-Process -Id 1234/);
-  assert.ok(fs.existsSync(path.join(tmpRoot, 'hongguo-update-9.9.9', 'update.zip')));
-  assert.ok(root.length > 0);
+  assert.equal(applied.phase, 'done');
+  assert.equal(fs.readFileSync(execPath, 'utf8'), 'new-exe');
+  assert.equal(fs.readFileSync(path.join(installDir, 'resources', 'app.asar'), 'utf8'), 'new-asar');
+  const result = JSON.parse(fs.readFileSync(path.join(tmpRoot, 'hongguo-update-9.9.9', 'update-result.json'), 'utf8'));
+  assert.equal(result.ok, true);
+  assert.equal(result.version, '9.9.9');
+  await new Promise(r => setTimeout(r, 30));
+  assert.equal(quitCalled, true);
 });
 
 test('update flow lands in error phase when the hash does not match', async () => {
@@ -161,7 +153,6 @@ test('update flow lands in error phase when the hash does not match', async () =
     execPath,
     tmpRoot: fs.mkdtempSync(path.join(os.tmpdir(), 'hg-tmp-')),
     currentVersion: '1.0.0',
-    spawnImpl: () => ({ unref() {} }),
     quitImpl: () => {},
   });
   await service.start();
@@ -200,19 +191,42 @@ test('scanLastUpdateResult returns the newest recorded updater result', () => {
   assert.match(result.message, /robocopy/);
 });
 
-test('buildUpdaterScript waits for locked files, verifies app.asar and writes a result file', () => {
-  const script = buildUpdaterScript({
-    pid: 4321,
-    zipPath: 'C:\\Temp\\hongguo-update-1.1.0\\update.zip',
-    stagingDir: 'C:\\Temp\\hongguo-update-1.1.0\\staging',
-    installDir: 'D:\\Player',
-    exeName: '红果开源播放器.exe',
-    logPath: 'C:\\Temp\\hongguo-update-1.1.0\\update.log',
-    version: '1.1.0',
+test('copyTreeOver renames a blocked destination aside and installs the new file', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hg-copy-'));
+  const srcDir = path.join(root, 'src');
+  const dstDir = path.join(root, 'dst');
+  fs.mkdirSync(path.join(srcDir, 'resources'), { recursive: true });
+  // A directory where the file belongs blocks copyFile the way a locked file does.
+  fs.mkdirSync(path.join(dstDir, 'resources', 'app.asar'), { recursive: true });
+  fs.writeFileSync(path.join(srcDir, 'resources', 'app.asar'), 'new-asar');
+  fs.writeFileSync(path.join(srcDir, 'app.exe'), 'new-exe');
+  fs.writeFileSync(path.join(dstDir, 'app.exe'), 'old-exe');
+  const failed = [];
+  copyTreeOver(srcDir, dstDir, failed);
+  assert.deepEqual(failed, []);
+  assert.equal(fs.readFileSync(path.join(dstDir, 'resources', 'app.asar'), 'utf8'), 'new-asar');
+  assert.equal(fs.readFileSync(path.join(dstDir, 'app.exe'), 'utf8'), 'new-exe');
+  assert.ok(fs.existsSync(path.join(dstDir, 'resources', 'app.asar.hg-old')));
+});
+
+test('cleanupOldFiles sweeps stale update caches but keeps result files', () => {
+  const { execPath } = makeFakeInstall();
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'hg-tmp-'));
+  const cacheDir = path.join(tmpRoot, 'hongguo-update-9.9.9');
+  fs.mkdirSync(path.join(cacheDir, 'staging'), { recursive: true });
+  fs.writeFileSync(path.join(cacheDir, 'update.zip'), 'zip');
+  fs.writeFileSync(path.join(cacheDir, 'staging', 'x'), 'x');
+  fs.writeFileSync(path.join(cacheDir, 'update-result.json'), JSON.stringify({ ok: true, version: '9.9.9', message: 'ok', time: 't' }));
+  const service = createUpdateService({
+    fetchImpl: async () => { throw new Error('not used'); },
+    platform: 'win32',
+    execPath,
+    tmpRoot,
+    currentVersion: '1.0.0',
+    quitImpl: () => {},
   });
-  assert.match(script, /ReadWrite/);
-  assert.match(script, /\/R:10 \/W:3/);
-  assert.match(script, /Get-FileHash/);
-  assert.match(script, /update-result\.json/);
-  assert.match(script, /Write-Result \$false/);
+  service.cleanupOldFiles();
+  assert.equal(fs.existsSync(path.join(cacheDir, 'update.zip')), false);
+  assert.equal(fs.existsSync(path.join(cacheDir, 'staging')), false);
+  assert.equal(fs.existsSync(path.join(cacheDir, 'update-result.json')), true);
 });
