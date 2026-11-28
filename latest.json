@@ -1,1 +1,1 @@
-{"notes":"1）检查更新改多源（GitHub API / jsDelivr / raw 依次尝试，解决 raw 域名在部分网络不可达导致不弹提示）并加到右上角菜单里；2）修复分类列表点「下一页」偶发空白（分页游标过期时自动重建）；3）热门搜索新增年代、废土、星际、极寒、乱世、洪荒；4）真人短剧/精品漫剧/AI短剧新增「排行榜」浏览方式。含 1.0.3 的画中画修复。","released":"2026-11-27","version":"1.0.5","zip":"https://drive.google.com/file/d/1djfSbhc8gR387rLXJ45NW5Z4pYpglwcw/view"}
+{"notes":"紧急修复：1.0.5 的安装包漏打包了播放助手程序（hongguo-sdk-playback.exe），会导致所有剧集无法播放（提示上游接口返回空响应）。本版内容与 1.0.5 相同，仅补齐该文件并加固打包配置。已经用单文件补丁修复的可以不装；新装或重装请用这版。","released":"2026-11-28","version":"1.0.6","zip":"https://drive.google.com/file/d/12EIrLenXEqV9b8qQto6bX1jo7Nqz94C4/view"}
