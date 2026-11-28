@@ -7,6 +7,7 @@ const sessionToken = randomBytes(32).toString('hex');
 const dramaService = require('./services/dramaService');
 const streamService = require('./services/streamService');
 const storeService = require('./services/storeService');
+const { updateService } = require('./services/updateService');
 const logger = require('./services/logger');
 
 const app = express();
@@ -95,6 +96,28 @@ function sendApiError(res, error) {
 app.get('/api/system/version', (_req, res) => {
   res.set('Cache-Control', 'no-store');
   res.json({ version: require('../../package.json').version });
+});
+
+// 一键更新：start 在后台下载并校验更新包，客户端轮询 status，ready 后 apply 安装并自动重启。
+app.get('/api/system/update/status', (_req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json(updateService.getState());
+});
+
+app.post('/api/system/update/start', async (_req, res) => {
+  try {
+    res.json(await updateService.start());
+  } catch (error) {
+    sendApiError(res, error);
+  }
+});
+
+app.post('/api/system/update/apply', async (_req, res) => {
+  try {
+    res.json(await updateService.apply());
+  } catch (error) {
+    sendApiError(res, error);
+  }
 });
 
 /**

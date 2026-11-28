@@ -3445,6 +3445,10 @@ html.platform-win .app-header { padding-right: 160px; }
 .update-banner-btn { background: #e8364f; color: #fff; border: none; border-radius: 6px; padding: 4px 12px; cursor: pointer; font-size: 13px; white-space: nowrap; }
 .update-banner-btn:hover { background: #f04b63; }
 .update-banner-close { margin-left: auto; background: none; border: none; color: #8fa1b3; font-size: 16px; cursor: pointer; line-height: 1; }
+.update-banner-link { background: none; border: none; color: #8fa1b3; cursor: pointer; font-size: 13px; white-space: nowrap; padding: 4px 2px; }
+.update-banner-link:hover { color: #dbe4ee; }
+.update-progress { flex: 0 0 140px; height: 6px; background: #2c3a4d; border-radius: 3px; overflow: hidden; }
+.update-progress-bar { height: 100%; background: #e8364f; border-radius: 3px; transition: width .3s ease; }
 
 /* 关于弹窗：检查更新 */
 .about-update-row { display: flex; align-items: center; gap: 10px; margin: 12px 0 4px; flex-wrap: wrap; }

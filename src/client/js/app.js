@@ -1772,8 +1772,7 @@ const app = createApp({
         const { version, latest } = await queryUpdate();
         if (latest && latest.version && latest.zip && isNewerVersion(latest.version, version)) {
           updateInfo.value = { version: latest.version, zip: latest.zip, notes: latest.notes || '' };
-          notify('发现新版本 v' + latest.version + '，正在打开下载页');
-          openUpdateDownload();
+          notify('发现新版本 v' + latest.version + '，点页面上方横幅的「立即更新」即可自动完成');
         } else {
           notify('已是最新版本（v' + version + '）');
         }
@@ -1785,6 +1784,57 @@ const app = createApp({
       if (updateInfo.value?.zip) window.open(updateInfo.value.zip, '_blank');
     }
     function dismissUpdate() { updateInfo.value = null; }
+    // 一键更新：服务端在后台下载并校验更新包，完成后自动安装并重启，全程不用手动下包解压。
+    const updatePhase = ref('idle'); // idle | downloading | verifying | ready | applying | error | manual
+    const updateProgress = ref(0);
+    const updateError = ref('');
+    let updatePollTimer = null;
+    function stopUpdatePolling() {
+      if (updatePollTimer) { clearInterval(updatePollTimer); updatePollTimer = null; }
+    }
+    async function pollUpdateStatus() {
+      try {
+        const res = await fetch('/api/system/update/status');
+        if (!res.ok) return;
+        const data = await res.json();
+        updatePhase.value = data.phase || 'idle';
+        updateProgress.value = data.progress || 0;
+        if (data.phase === 'ready') {
+          stopUpdatePolling();
+          notify('更新下载完成，正在安装，播放器将自动重启…');
+          updatePhase.value = 'applying';
+          await fetch('/api/system/update/apply', { method: 'POST' }).catch(() => {});
+        } else if (data.phase === 'error') {
+          stopUpdatePolling();
+          updateError.value = data.error || '更新失败';
+          notify('自动更新失败：' + updateError.value + '，可改用手动下载');
+        } else if (data.phase === 'manual') {
+          stopUpdatePolling();
+          updatePhase.value = 'idle';
+          openUpdateDownload();
+        }
+      } catch (_) { /* 网络抖动时下一轮继续轮询 */ }
+    }
+    async function startAutoUpdate() {
+      if (['downloading', 'verifying', 'applying'].includes(updatePhase.value)) return;
+      updateError.value = '';
+      updatePhase.value = 'downloading';
+      updateProgress.value = 0;
+      try {
+        const res = await fetch('/api/system/update/start', { method: 'POST' });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || '更新启动失败');
+        if (data.phase === 'manual') { updatePhase.value = 'idle'; openUpdateDownload(); return; }
+        if (data.phase === 'idle') { notify('已是最新版本'); updatePhase.value = 'idle'; return; }
+        stopUpdatePolling();
+        updatePollTimer = setInterval(pollUpdateStatus, 800);
+        pollUpdateStatus();
+      } catch (err) {
+        updatePhase.value = 'error';
+        updateError.value = err.message || '更新启动失败';
+        notify('自动更新失败：' + updateError.value + '，可改用手动下载');
+      }
+    }
     const updateCheckState = ref('idle'); // idle | checking | latest | available | error
     const updateCheckMessage = ref('');
     async function checkForUpdateManual() {
@@ -2449,6 +2499,10 @@ const app = createApp({
       updateInfo,
       openUpdateDownload,
       dismissUpdate,
+      updatePhase,
+      updateProgress,
+      updateError,
+      startAutoUpdate,
       updateCheckState,
       updateCheckMessage,
       checkForUpdateManual,
