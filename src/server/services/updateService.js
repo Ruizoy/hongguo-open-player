@@ -5,12 +5,18 @@
 //
 // Flow: the client asks this service to start; the service fetches the
 // repo's latest.json (same multi-source chain as the client's version
-// check), downloads the release zip in the background with progress,
-// verifies size + SHA-256, then — on apply — writes a small PowerShell
-// helper that waits for this process to exit, extracts the zip to a
-// staging folder, robocopies it over the install directory and relaunches
-// the app. User data lives in %APPDATA% (Electron userData), outside the
-// install directory, so replacing program files never touches it.
+// check), downloads the release zip in the background with progress and
+// verifies size + SHA-256. On apply the app installs the update ITSELF:
+// it extracts the zip to a staging folder and copies it over the install
+// directory while still running; files locked by the running app are
+// renamed aside (Windows allows renaming a running exe/dll) and the new
+// file takes their place, with the leftovers cleaned up on next launch.
+// No external helper process is spawned: an earlier design ran a hidden
+// PowerShell script after exit, which security software on the user's PC
+// silently blocked (the script never executed). The outcome is recorded
+// in update-result.json and surfaced to the user on the next launch.
+// User data lives in %APPDATA% (Electron userData), outside the install
+// directory, so replacing program files never touches it.
 //
 // Auto-install is Windows packaged builds only; anything else reports
 // phase 'manual' and the client falls back to opening the download page.
@@ -19,7 +25,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
-const { spawn } = require('node:child_process');
 const { Readable, Transform } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const logger = require('./logger');
@@ -67,56 +72,61 @@ async function sha256File(filePath) {
   return hash.digest('hex');
 }
 
-function psQuote(value) {
-  return `'${String(value).replace(/'/g, "''")}'`;
+function formatResultTime(date = new Date()) {
+  const p = n => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())} ${p(date.getHours())}:${p(date.getMinutes())}:${p(date.getSeconds())}`;
 }
 
-// The helper runs after the app exits. It must not depend on the app
-// directory still being intact, so it lives in the update temp folder.
-function buildUpdaterScript({ pid, zipPath, stagingDir, installDir, exeName, logPath, version = '', resultPath = '' }) {
-  const result = resultPath || String(logPath).replace(/update\.log$/, 'update-result.json');
-  const exePath = `${String(installDir).replace(/[\\/]+$/, '')}\\${exeName}`;
-  const lines = [
-    "$ErrorActionPreference = 'Stop'",
-    `$log = ${psQuote(logPath)}`,
-    'function Log($m) { Add-Content -LiteralPath $log -Value ("{0} {1}" -f (Get-Date -Format \'yyyy-MM-dd HH:mm:ss\'), $m) -Encoding UTF8 }',
-    `$resultPath = ${psQuote(result)}`,
-    'function Write-Result($ok, $msg) { try { @{ ok = $ok; version = ' + psQuote(version) + '; message = $msg; time = (Get-Date -Format \'yyyy-MM-dd HH:mm:ss\') } | ConvertTo-Json | Set-Content -LiteralPath $resultPath -Encoding UTF8 } catch {} }',
-    'try {',
-    "  Log 'updater started'",
-    `  Wait-Process -Id ${Number(pid)} -ErrorAction SilentlyContinue`,
-    '  Start-Sleep -Seconds 1',
-    // The app has exited, but AV/indexing can keep the exe locked briefly;
-    // wait until it opens read-write (max ~30s) before copying over it.
-    `  $exe = ${psQuote(exePath)}`,
-    '  for ($i = 0; $i -lt 30; $i++) {',
-    '    try { $fs = [System.IO.File]::Open($exe, \'Open\', \'ReadWrite\', \'None\'); $fs.Close(); break }',
-    '    catch { Start-Sleep -Seconds 1 }',
-    '  }',
-    `  $staging = ${psQuote(stagingDir)}`,
-    '  if (Test-Path $staging) { Remove-Item $staging -Recurse -Force }',
-    '  New-Item -ItemType Directory -Path $staging -Force | Out-Null',
-    `  Expand-Archive -LiteralPath ${psQuote(zipPath)} -DestinationPath $staging -Force`,
-    `  robocopy $staging ${psQuote(installDir)} /E /IS /R:10 /W:3 /NFL /NDL /NJH /NJS | Out-Null`,
-    '  if ($LASTEXITCODE -ge 8) { throw "robocopy failed with exit code $LASTEXITCODE" }',
-    // Verify the payload actually landed: the installed app.asar must hash
-    // identically to the staged one, otherwise report failure honestly.
-    `  $stagedAsar = Join-Path $staging 'resources\\app.asar'`,
-    `  $installedAsar = Join-Path ${psQuote(installDir)} 'resources\\app.asar'`,
-    '  if ((Get-FileHash $stagedAsar).Hash -ne (Get-FileHash $installedAsar).Hash) { throw \'app.asar verification failed after copy\' }',
-    "  Log 'update installed'",
-    "  Write-Result $true 'ok'",
-    '} catch {',
-    '  Log ("update failed: " + $_.Exception.Message)',
-    '  Write-Result $false $_.Exception.Message',
-    '} finally {',
-    // The script always targets Windows, so join with a backslash even if
-    // this code is ever generated or tested on another platform.
-    `  Start-Process -FilePath ${psQuote(exePath)}`,
-    '}',
-    '',
-  ];
-  return lines.join('\r\n');
+function writeUpdateResultFile(dir, result) {
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'update-result.json'), JSON.stringify(result), 'utf8');
+  } catch (_) { /* the result file is best-effort */ }
+}
+
+// Copy the staged tree over the install directory. A file that cannot be
+// overwritten because the running app holds it open is renamed aside
+// (Windows permits renaming a running executable and its loaded DLLs)
+// and the new file is copied into its place; the renamed leftovers are
+// removed by cleanupOldFiles() on the next launch. Files that fail both
+// ways are collected in `failed` so the caller can report them honestly.
+function copyTreeOver(srcDir, dstDir, failed, rel = '') {
+  for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
+    const s = path.join(srcDir, entry.name);
+    const d = path.join(dstDir, entry.name);
+    const r = rel ? `${rel}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) {
+      try { fs.mkdirSync(d, { recursive: true }); } catch (_) { /* copy below reports real failures */ }
+      copyTreeOver(s, d, failed, r);
+    } else if (entry.isFile()) {
+      try {
+        fs.copyFileSync(s, d);
+      } catch (_) {
+        try {
+          const aside = `${d}.hg-old`;
+          try { fs.rmSync(aside, { force: true }); } catch (_) { /* ignore */ }
+          fs.renameSync(d, aside);
+          fs.copyFileSync(s, d);
+        } catch (_) {
+          failed.push(r);
+        }
+      }
+    }
+  }
+}
+
+function removeOldFiles(dir) {
+  let removed = 0;
+  let entries;
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (_) { return 0; }
+  for (const entry of entries) {
+    const p = path.join(dir, entry.name);
+    if (entry.isDirectory()) removed += removeOldFiles(p);
+    else if (entry.isFile() && entry.name.endsWith('.hg-old')) {
+      try { fs.rmSync(p, { force: true }); removed++; } catch (_) { /* still locked; next launch retries */ }
+    }
+  }
+  return removed;
 }
 
 function scanLastUpdateResult(root) {
@@ -152,10 +162,9 @@ function createUpdateService(deps = {}) {
   const fetchImpl = deps.fetchImpl || ((...args) => globalThis.fetch(...args));
   const platform = deps.platform || process.platform;
   const execPath = deps.execPath || process.execPath;
-  const pid = deps.pid || process.pid;
   const tmpRoot = deps.tmpRoot || os.tmpdir();
-  const spawnImpl = deps.spawnImpl || spawn;
   const quitImpl = deps.quitImpl || defaultQuit;
+  const quitDelayMs = deps.quitDelayMs ?? 2500;
   const currentVersion = deps.currentVersion || require('../../../package.json').version;
 
   let state = { phase: 'idle', version: '', progress: 0, downloaded: 0, total: 0, error: '' };
@@ -263,22 +272,55 @@ function createUpdateService(deps = {}) {
     const installDir = path.dirname(execPath);
     const exeName = path.basename(execPath);
     const stagingDir = path.join(pending.dir, 'staging');
-    const logPath = path.join(pending.dir, 'update.log');
-    const scriptPath = path.join(pending.dir, 'update.ps1');
-    const script = buildUpdaterScript({ pid, zipPath: pending.zipPath, stagingDir, installDir, exeName, logPath, version: pending.latest.version, resultPath: path.join(pending.dir, 'update-result.json') });
-    // PowerShell 5.1 needs a BOM to read non-ASCII (Chinese) paths correctly.
-    await fs.promises.writeFile(scriptPath, '﻿' + script, 'utf8');
+    const version = pending.latest.version;
     state = { ...state, phase: 'applying' };
-    logger.info('Update', `开始安装更新 v${pending.latest.version}，安装目录: ${installDir}`);
-    const child = spawnImpl('powershell.exe',
-      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', scriptPath],
-      { detached: true, stdio: 'ignore', windowsHide: true });
-    child.unref?.();
-    setTimeout(() => { try { quitImpl(); } catch (_) {} }, 3000);
+    logger.info('Update', `开始安装更新 v${version}，安装目录: ${installDir}`);
+    try {
+      let AdmZip;
+      try { AdmZip = require('adm-zip'); } catch (_) {
+        throw new Error('缺少解压组件，无法自动安装，请改用手动下载');
+      }
+      await fs.promises.rm(stagingDir, { recursive: true, force: true });
+      await fs.promises.mkdir(stagingDir, { recursive: true });
+      new AdmZip(pending.zipPath).extractAllTo(stagingDir, true);
+      if (!fs.existsSync(path.join(stagingDir, exeName)) ||
+          !fs.existsSync(path.join(stagingDir, 'resources', 'app.asar'))) {
+        throw new Error('更新包内容不完整，请改用手动下载');
+      }
+      const failed = [];
+      copyTreeOver(stagingDir, installDir, failed);
+      if (failed.length) {
+        throw new Error(`有 ${failed.length} 个文件无法替换（${failed[0]}${failed.length > 1 ? ' 等' : ''}），请改用手动下载安装`);
+      }
+      writeUpdateResultFile(pending.dir, { ok: true, version, message: 'ok', time: formatResultTime() });
+      // Free the disk again: staging + zip are ~200 MB of pure cache.
+      try { await fs.promises.rm(stagingDir, { recursive: true, force: true }); } catch (_) { /* ignore */ }
+      try { await fs.promises.rm(pending.zipPath, { force: true }); } catch (_) { /* ignore */ }
+      state = { ...state, phase: 'done' };
+      logger.info('Update', `更新 v${version} 已安装完成，程序将退出，重新打开即是新版`);
+      setTimeout(() => { try { quitImpl(); } catch (_) {} }, quitDelayMs);
+    } catch (error) {
+      writeUpdateResultFile(pending.dir, { ok: false, version, message: error.message || '安装失败', time: formatResultTime() });
+      logger.error('Update', `更新安装失败: ${error.message}`);
+      state = { ...state, phase: 'error', error: error.message || '安装更新失败，请改用手动下载' };
+    }
     return getState();
   }
 
-  return { getState, start, apply, fetchLatest, supportsAutoInstall, readLastUpdateResult: () => scanLastUpdateResult(tmpRoot) };
+  function cleanupOldFiles() {
+    try {
+      for (const entry of fs.readdirSync(tmpRoot, { withFileTypes: true })) {
+        if (!entry.isDirectory() || !entry.name.startsWith('hongguo-update-')) continue;
+        const dir = path.join(tmpRoot, entry.name);
+        try { fs.rmSync(path.join(dir, 'update.zip'), { force: true }); } catch (_) { /* ignore */ }
+        try { fs.rmSync(path.join(dir, 'staging'), { recursive: true, force: true }); } catch (_) { /* ignore */ }
+      }
+    } catch (_) { /* no temp root to sweep */ }
+    if (!supportsAutoInstall()) return 0;
+    return removeOldFiles(path.dirname(execPath));
+  }
+
+  return { getState, start, apply, fetchLatest, supportsAutoInstall, cleanupOldFiles, readLastUpdateResult: () => scanLastUpdateResult(tmpRoot) };
 }
 
 const updateService = createUpdateService();
@@ -290,7 +332,7 @@ module.exports = {
   pickDownloadUrl,
   isAllowedDownloadUrl,
   sha256File,
-  buildUpdaterScript,
+  copyTreeOver,
   scanLastUpdateResult,
   LATEST_URLS,
 };

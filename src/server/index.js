@@ -98,7 +98,7 @@ app.get('/api/system/version', (_req, res) => {
   res.json({ version: require('../../package.json').version });
 });
 
-// 一键更新：start 在后台下载并校验更新包，客户端轮询 status，ready 后 apply 安装并自动重启。
+// 一键更新：start 在后台下载并校验更新包，客户端轮询 status，ready 后 apply 由程序自己安装，装完自动关闭。
 app.get('/api/system/update/status', (_req, res) => {
   res.set('Cache-Control', 'no-store');
   res.json(updateService.getState());
@@ -489,6 +489,11 @@ app.use((req, res) => {
 
 // 启动服务函数封装
 async function startServer(preferredPort = PORT) {
+  // 清理上次自更新时改名让位的旧文件（当时被运行中的程序占用，只能先改名）
+  try {
+    const removed = updateService.cleanupOldFiles();
+    if (removed) logger.info('Update', `已清理 ${removed} 个旧版残留文件`);
+  } catch (_) { /* 清理失败不影响启动，下次再试 */ }
   function listen(port) {
     return new Promise((resolve, reject) => {
       const server = http.createServer(app);
