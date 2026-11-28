@@ -371,6 +371,23 @@ class StreamService {
   }
 
   /**
+   * 后台预转码下一集：当前集走了转码兜底（本机解不了该编码）时，提前把下一集整集
+   * 转好放进缓冲缓存，切换时直接命中缓存秒开。不像全量预解密那样等空闲——它就是
+   * 要在播放期间运行；但与前台转码任务互斥（有前台任务时跳过，避免抢 CPU）。
+   */
+  prefetchTranscode(vid, quality = 'auto', allowHevc = false) {
+    if (!vid || !/^\d{1,30}$/.test(String(vid))) return;
+    const key = this.cacheKey(vid, quality, allowHevc);
+    if (this.cache.has(key) || this.inFlight.has(key)) return;
+    if (this.activeJob && !this.activeJob.background) return;
+    this.getDecryptedBuffer(vid, quality, { background: true, allowHevc }).then(() => {
+      logger.info('StreamService', `[Prefetch] 成功后台预转码下一集: vid=${vid}`);
+    }).catch(err => {
+      logger.warn('StreamService', `[Prefetch] 预转码分集 ${vid} 失败: ${err.message}`);
+    });
+  }
+
+  /**
    * LRU 缓存修剪
    */
   pruneCache() {
@@ -416,21 +433,9 @@ class StreamService {
       const rawVariants = info.variants?.length ? info.variants : [info];
       // 智能排序：在保持编码与画质层级的前提下，优先排除同层级受限速的节点 (如 v9-reading-video)
       const variants = this.sortVariantsByCdnPriority(rawVariants);
-      // 编码分层竞速：先在非 HEVC 候选内竞速（H.264 兼容性最好），全部失败再试 HEVC/ByteVC2
-      // 候选，避免 HEVC 节点响应更快时抢到播放权、却在不支持 HEVC 的设备上解码失败。
-      const isHevcFamily = (codec) => String(codec || '').toLowerCase() === 'bytevc2'
-        || (typeof appSource.isHevcCodec === 'function' && appSource.isHevcCodec(codec));
-      const firstTier = variants.filter(v => !isHevcFamily(v.codec));
-      const secondTier = variants.filter(v => isHevcFamily(v.codec));
-      let outcome = null;
-      if (firstTier.length) outcome = await this.preparePlanFromCandidates(firstTier, info, signal);
-      if (!outcome?.plan && secondTier.length) {
-        const second = await this.preparePlanFromCandidates(secondTier, info, signal);
-        if (second.plan) outcome = second;
-        else if (outcome) outcome = { error: second.error || outcome.error, rangeUnsupported: Boolean(outcome.rangeUnsupported && second.rangeUnsupported) };
-        else outcome = second;
-      }
-      if (!outcome) outcome = { error: new Error('视频源不可用') };
+      // 全部候选一起竞速、最快者胜，保证起播速度；解码兼容性由客户端按集兜底
+      // （某集解码失败才单独切兼容片源/渐进转码），不在这里为了优先 H.264 而串行等待。
+      const outcome = await this.preparePlanFromCandidates(variants, info, signal);
       if (outcome.plan) {
         // Another request may have started serving a plan while this one was preparing.
         const active = this.plans.get(key);

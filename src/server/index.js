@@ -263,6 +263,11 @@ app.post('/api/prefetch/:vid', (req, res) => {
     }
   }
   const allowHevc = req.query?.hevc !== '0';
+  if (req.query?.full === '1') {
+    // 当前集在走转码兜底：把下一集整集提前转好，切换时命中缓冲缓存秒开
+    streamService.prefetchTranscode(vid, 'auto', allowHevc);
+    return res.sendStatus(202);
+  }
   if (allowHevc) streamService.prefetch(vid, 'auto', true, 45000, nextVids);
   else streamService.prefetch(vid, 'auto', true, 45000, nextVids, false);
   res.sendStatus(202);

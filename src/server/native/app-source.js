@@ -650,7 +650,15 @@ async function parseEntryPlayInfo(vid, entry, requestedQuality, allowLowerQualit
             }
         } catch (error) { lastError = error; }
     }
-    if (variants.length) return { ...variants[0], variants, duration: Number(model.video_duration || info.video_duration) || 0 };
+    if (variants.length) {
+        // video_model 常缺 video_duration；缺失时从各码率条目的 video_meta.duration 兜底，
+        // 否则转码类片源拿不到时长、无法走渐进式转换，只能整集转完才播（慢 10–30 秒）。
+        // 个别条目时长以毫秒计（>24 小时不合常理），统一换算成秒。
+        const rawDuration = Number(model.video_duration || info.video_duration)
+            || candidates.map(row => Number(row.item?.video_meta?.duration || row.item?.duration) || 0).find(value => value > 0) || 0;
+        const duration = rawDuration > 86400 ? rawDuration / 1000 : rawDuration;
+        return { ...variants[0], variants, duration };
+    }
     throw lastError?.code === 'SECURITY_BLOCKED' ? lastError
         : Object.assign(new Error('本集片源地址或密钥无法解析'), { code: 'INVALID_RESPONSE' });
 }
