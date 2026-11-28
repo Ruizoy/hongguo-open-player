@@ -3442,6 +3442,7 @@ html.platform-win .app-header { padding-right: 160px; }
 
 /* 在线更新提示条 */
 .update-banner { display: flex; align-items: center; gap: 12px; background: #1d2735; color: #dbe4ee; padding: 8px 14px; font-size: 13px; border-bottom: 1px solid #2c3a4d; }
+.update-banner-error { background: #3a1f24; color: #f3d3d7; border-bottom-color: #5a2b33; }
 .update-banner-btn { background: #e8364f; color: #fff; border: none; border-radius: 6px; padding: 4px 12px; cursor: pointer; font-size: 13px; white-space: nowrap; }
 .update-banner-btn:hover { background: #f04b63; }
 .update-banner-close { margin-left: auto; background: none; border: none; color: #8fa1b3; font-size: 16px; cursor: pointer; line-height: 1; }

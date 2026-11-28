@@ -1755,6 +1755,35 @@ const app = createApp({
 
     // 在线更新检查：启动时拉取 GitHub 仓库的 latest.json，有更高版本时提示下载新版 zip
     const updateInfo = ref(null);
+    // 上次自动更新的结果提示（安装脚本写的结果文件）：失败必须让用户看见，不再无声失败
+    const updateResultNotice = ref('');
+    async function checkLastUpdateResult() {
+      try {
+        const res = await fetch('/api/system/update/result', { cache: 'no-store' });
+        if (!res.ok) return;
+        const { result } = await res.json();
+        if (!result || !result.time) return;
+        const seenKey = 'hg-update-result-seen';
+        let seen = '';
+        try { seen = localStorage.getItem(seenKey) || ''; } catch (_) { /* ignore */ }
+        if (seen === result.time) return;
+        if (result.ok === false) {
+          updateResultNotice.value = `上次自动更新到 v${result.version || '?'} 失败：${result.message || '未知原因'}。可点上方横幅的「立即更新」重试，或用「手动下载」。`;
+        } else if (result.ok === true && result.version) {
+          try { localStorage.setItem(seenKey, result.time); } catch (_) { /* ignore */ }
+          notify(`已更新到 v${result.version}`);
+        }
+      } catch (_) { /* 结果文件不存在或服务未就绪时静默 */ }
+    }
+    function dismissUpdateResult() {
+      updateResultNotice.value = '';
+      try {
+        // 记住已读的失败结果时间，下次启动不再重复提示同一条
+        fetch('/api/system/update/result', { cache: 'no-store' }).then(r => r.json()).then(({ result }) => {
+          if (result?.time) { try { localStorage.setItem('hg-update-result-seen', result.time); } catch (_) { /* ignore */ } }
+        }).catch(() => {});
+      } catch (_) { /* ignore */ }
+    }
     function isNewerVersion(remote, local) {
       const r = String(remote || '').split('.').map(n => parseInt(n, 10) || 0);
       const l = String(local || '').split('.').map(n => parseInt(n, 10) || 0);
@@ -2444,6 +2473,7 @@ const app = createApp({
       loadSearchHistory();
       loadCatalog();
       checkForUpdate();
+      checkLastUpdateResult();
       window.addEventListener('keydown', handleKeyDown);
       window.addEventListener('click', handleGlobalClick);
       window.addEventListener('mousemove', handleWindowMouseMove);
@@ -2542,6 +2572,8 @@ const app = createApp({
       onEnterPictureInPicture,
       onLeavePictureInPicture,
       updateInfo,
+      updateResultNotice,
+      dismissUpdateResult,
       openUpdateDownload,
       dismissUpdate,
       updatePhase,

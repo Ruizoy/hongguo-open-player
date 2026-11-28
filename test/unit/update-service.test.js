@@ -14,6 +14,7 @@ const {
   isAllowedDownloadUrl,
   sha256File,
   buildUpdaterScript,
+  scanLastUpdateResult,
 } = require('../../src/server/services/updateService');
 
 test('isNewerVersion compares dotted versions', () => {
@@ -180,4 +181,38 @@ test('non-packaged installs report manual mode instead of downloading', async ()
   assert.equal(service.supportsAutoInstall(), false);
   const started = await service.start();
   assert.equal(started.phase, 'manual');
+});
+
+test('scanLastUpdateResult returns the newest recorded updater result', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hg-result-'));
+  assert.equal(scanLastUpdateResult(root), null);
+  const older = path.join(root, 'hongguo-update-1.0.9');
+  const newer = path.join(root, 'hongguo-update-1.1.0');
+  fs.mkdirSync(older, { recursive: true });
+  fs.mkdirSync(newer, { recursive: true });
+  fs.writeFileSync(path.join(older, 'update-result.json'), JSON.stringify({ ok: true, version: '1.0.9', message: 'ok', time: '2026-11-28 10:00:00' }));
+  fs.writeFileSync(path.join(newer, 'update-result.json'), JSON.stringify({ ok: false, version: '1.1.0', message: 'robocopy failed with exit code 9', time: '2026-11-28 11:00:00' }));
+  const past = new Date(Date.now() - 60000);
+  fs.utimesSync(path.join(older, 'update-result.json'), past, past);
+  const result = scanLastUpdateResult(root);
+  assert.equal(result.ok, false);
+  assert.equal(result.version, '1.1.0');
+  assert.match(result.message, /robocopy/);
+});
+
+test('buildUpdaterScript waits for locked files, verifies app.asar and writes a result file', () => {
+  const script = buildUpdaterScript({
+    pid: 4321,
+    zipPath: 'C:\\Temp\\hongguo-update-1.1.0\\update.zip',
+    stagingDir: 'C:\\Temp\\hongguo-update-1.1.0\\staging',
+    installDir: 'D:\\Player',
+    exeName: '红果开源播放器.exe',
+    logPath: 'C:\\Temp\\hongguo-update-1.1.0\\update.log',
+    version: '1.1.0',
+  });
+  assert.match(script, /ReadWrite/);
+  assert.match(script, /\/R:10 \/W:3/);
+  assert.match(script, /Get-FileHash/);
+  assert.match(script, /update-result\.json/);
+  assert.match(script, /Write-Result \$false/);
 });
