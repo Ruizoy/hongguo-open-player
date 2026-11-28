@@ -51,6 +51,22 @@ function pickDownloadUrl(latest) {
   return String(latest?.zipDirect || latest?.zip || '');
 }
 
+// Small-package-first: when latest.json carries a `patch` block (a zip that
+// only contains the changed files — in practice resources/app.asar, which
+// holds all app code), an install at or above patch.minVersion downloads
+// just that. The patch replaces app.asar wholesale, so it upgrades any
+// install whose runtime files are unchanged; anything older, or a patch
+// hosted somewhere untrusted, falls back to the full package.
+function pickUpdatePackage(latest, currentVersion) {
+  const patch = latest?.patch;
+  if (patch && patch.zipDirect &&
+      isAllowedDownloadUrl(patch.zipDirect) &&
+      !isNewerVersion(String(patch.minVersion || '0.0.0'), String(currentVersion || '0.0.0'))) {
+    return { kind: 'patch', url: String(patch.zipDirect), size: Number(patch.size) || 0, sha256: String(patch.sha256 || '') };
+  }
+  return { kind: 'full', url: pickDownloadUrl(latest), size: Number(latest?.size) || 0, sha256: String(latest?.sha256 || '') };
+}
+
 function isAllowedDownloadUrl(urlStr) {
   try {
     const u = new URL(String(urlStr || ''));
@@ -204,8 +220,8 @@ function createUpdateService(deps = {}) {
     throw Object.assign(new Error('无法获取更新信息，请检查网络后重试'), { code: 'UPDATE_UNAVAILABLE' });
   }
 
-  async function runDownload(latest) {
-    const url = pickDownloadUrl(latest);
+  async function runDownload(latest, pkg) {
+    const url = pkg.url;
     const dir = path.join(tmpRoot, `hongguo-update-${latest.version}`);
     await fs.promises.mkdir(dir, { recursive: true });
     const zipPath = path.join(dir, 'update.zip');
@@ -214,7 +230,7 @@ function createUpdateService(deps = {}) {
       throw Object.assign(new Error(`下载更新失败（HTTP ${res ? res.status : '无响应'}）`), { code: 'UPDATE_DOWNLOAD_FAILED' });
     }
     const headerTotal = Number(res.headers?.get?.('content-length')) || 0;
-    state = { ...state, total: Number(latest.size) || headerTotal };
+    state = { ...state, total: pkg.size || headerTotal };
     let downloaded = 0;
     const counter = new Transform({
       transform(chunk, _enc, cb) {
@@ -227,16 +243,16 @@ function createUpdateService(deps = {}) {
     await pipeline(Readable.fromWeb(res.body), counter, fs.createWriteStream(zipPath));
     state = { ...state, phase: 'verifying', progress: 100, downloaded };
     const stat = await fs.promises.stat(zipPath);
-    if (Number(latest.size) && stat.size !== Number(latest.size)) {
+    if (pkg.size && stat.size !== pkg.size) {
       throw Object.assign(new Error('下载文件大小不完整，请重试'), { code: 'UPDATE_VERIFY_FAILED' });
     }
-    if (latest.sha256) {
+    if (pkg.sha256) {
       const digest = await sha256File(zipPath);
-      if (digest.toLowerCase() !== String(latest.sha256).toLowerCase()) {
+      if (digest.toLowerCase() !== pkg.sha256.toLowerCase()) {
         throw Object.assign(new Error('下载文件校验不通过，请重试'), { code: 'UPDATE_VERIFY_FAILED' });
       }
     }
-    pending = { latest, zipPath, dir };
+    pending = { latest, zipPath, dir, kind: pkg.kind };
     state = { ...state, phase: 'ready' };
     logger.info('Update', `更新包已就绪: v${latest.version} (${stat.size} 字节)`);
   }
@@ -248,15 +264,16 @@ function createUpdateService(deps = {}) {
       state = { phase: 'idle', version: '', progress: 0, downloaded: 0, total: 0, error: '' };
       return getState();
     }
-    if (!isAllowedDownloadUrl(pickDownloadUrl(latest))) {
+    const pkg = pickUpdatePackage(latest, currentVersion);
+    if (!isAllowedDownloadUrl(pkg.url)) {
       throw Object.assign(new Error('更新下载地址不受信任'), { code: 'UPDATE_UNAVAILABLE' });
     }
-    state = { phase: 'downloading', version: latest.version, progress: 0, downloaded: 0, total: Number(latest.size) || 0, error: '' };
+    state = { phase: 'downloading', version: latest.version, progress: 0, downloaded: 0, total: pkg.size || 0, error: '' };
     if (!supportsAutoInstall()) {
       state = { ...state, phase: 'manual' };
       return getState();
     }
-    running = runDownload(latest)
+    running = runDownload(latest, pkg)
       .catch(error => {
         logger.error('Update', `更新下载失败: ${error.message}`);
         state = { ...state, phase: 'error', error: error.message || '更新失败，请重试' };
@@ -283,8 +300,8 @@ function createUpdateService(deps = {}) {
       await fs.promises.rm(stagingDir, { recursive: true, force: true });
       await fs.promises.mkdir(stagingDir, { recursive: true });
       new AdmZip(pending.zipPath).extractAllTo(stagingDir, true);
-      if (!fs.existsSync(path.join(stagingDir, exeName)) ||
-          !fs.existsSync(path.join(stagingDir, 'resources', 'app.asar'))) {
+      if (!fs.existsSync(path.join(stagingDir, 'resources', 'app.asar')) ||
+          (pending.kind !== 'patch' && !fs.existsSync(path.join(stagingDir, exeName)))) {
         throw new Error('更新包内容不完整，请改用手动下载');
       }
       const failed = [];
@@ -330,6 +347,7 @@ module.exports = {
   createUpdateService,
   isNewerVersion,
   pickDownloadUrl,
+  pickUpdatePackage,
   isAllowedDownloadUrl,
   sha256File,
   copyTreeOver,

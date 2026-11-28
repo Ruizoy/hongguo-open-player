@@ -12,6 +12,7 @@ const {
   createUpdateService,
   isNewerVersion,
   pickDownloadUrl,
+  pickUpdatePackage,
   isAllowedDownloadUrl,
   sha256File,
   copyTreeOver,
@@ -229,4 +230,78 @@ test('cleanupOldFiles sweeps stale update caches but keeps result files', () => 
   assert.equal(fs.existsSync(path.join(cacheDir, 'update.zip')), false);
   assert.equal(fs.existsSync(path.join(cacheDir, 'staging')), false);
   assert.equal(fs.existsSync(path.join(cacheDir, 'update-result.json')), true);
+});
+
+test('pickUpdatePackage prefers the patch for eligible installs and falls back otherwise', () => {
+  const latest = {
+    version: '1.1.2',
+    zipDirect: 'https://drive.usercontent.google.com/download?id=full',
+    size: 201000000,
+    sha256: 'f'.repeat(64),
+    patch: {
+      zipDirect: 'https://drive.usercontent.google.com/download?id=patch',
+      size: 20000000,
+      sha256: 'a'.repeat(64),
+      minVersion: '1.1.1',
+    },
+  };
+  const eligible = pickUpdatePackage(latest, '1.1.1');
+  assert.equal(eligible.kind, 'patch');
+  assert.equal(eligible.size, 20000000);
+  assert.equal(pickUpdatePackage(latest, '1.1.2').kind, 'patch');
+  assert.equal(pickUpdatePackage(latest, '1.0.9').kind, 'full');
+  assert.equal(pickUpdatePackage({ ...latest, patch: { ...latest.patch, zipDirect: 'https://evil.example.com/p.zip' } }, '1.1.1').kind, 'full');
+  assert.equal(pickUpdatePackage({ version: '1.1.2', zipDirect: latest.zipDirect }, '1.1.1').kind, 'full');
+});
+
+test('patch flow downloads only the small package and replaces just app.asar', async () => {
+  const patchZip = new AdmZip();
+  patchZip.addFile('resources/app.asar', Buffer.from('patched-asar'));
+  const patchBytes = patchZip.toBuffer();
+  const fullZip = new AdmZip();
+  fullZip.addFile('resources/app.asar', Buffer.from('full-asar'));
+  const fullBytes = fullZip.toBuffer();
+  const latest = {
+    version: '9.9.9',
+    zipDirect: 'https://drive.usercontent.google.com/download?id=full&export=download&confirm=t',
+    size: fullBytes.length,
+    sha256: crypto.createHash('sha256').update(fullBytes).digest('hex'),
+    patch: {
+      zipDirect: 'https://drive.usercontent.google.com/download?id=patch&export=download&confirm=t',
+      size: patchBytes.length,
+      sha256: crypto.createHash('sha256').update(patchBytes).digest('hex'),
+      minVersion: '1.0.0',
+    },
+  };
+  const fetched = [];
+  const fetchImpl = async (url) => {
+    const u = String(url);
+    if (u.includes('api.github.com')) {
+      return { ok: true, json: async () => ({ content: Buffer.from(JSON.stringify(latest), 'utf8').toString('base64') }) };
+    }
+    fetched.push(u);
+    const bytes = u === latest.patch.zipDirect ? patchBytes : fullBytes;
+    return {
+      ok: true,
+      headers: { get: (n) => (n === 'content-length' ? String(bytes.length) : null) },
+      body: new ReadableStream({ start(c) { c.enqueue(bytes); c.close(); } }),
+    };
+  };
+  const { installDir, execPath } = makeFakeInstall();
+  const service = createUpdateService({
+    fetchImpl,
+    platform: 'win32',
+    execPath,
+    tmpRoot: fs.mkdtempSync(path.join(os.tmpdir(), 'hg-tmp-')),
+    currentVersion: '1.1.1',
+    quitImpl: () => {},
+    quitDelayMs: 5,
+  });
+  await service.start();
+  await waitForPhase(service, 'ready');
+  assert.deepEqual(fetched, [latest.patch.zipDirect]);
+  const applied = await service.apply();
+  assert.equal(applied.phase, 'done');
+  assert.equal(fs.readFileSync(path.join(installDir, 'resources', 'app.asar'), 'utf8'), 'patched-asar');
+  assert.equal(fs.readFileSync(execPath, 'utf8'), 'exe');
 });
