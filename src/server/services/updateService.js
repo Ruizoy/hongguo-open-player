@@ -27,6 +27,8 @@ const logger = require('./logger');
 const LATEST_URLS = [
   'https://api.github.com/repos/Ruizoy/hongguo-open-player/contents/latest.json',
   'https://cdn.jsdelivr.net/gh/Ruizoy/hongguo-open-player@main/latest.json',
+  'https://fastly.jsdelivr.net/gh/Ruizoy/hongguo-open-player@main/latest.json',
+  'https://gcore.jsdelivr.net/gh/Ruizoy/hongguo-open-player@main/latest.json',
   'https://raw.githubusercontent.com/Ruizoy/hongguo-open-player/main/latest.json',
 ];
 

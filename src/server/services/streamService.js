@@ -348,7 +348,6 @@ class StreamService {
     }
     const timer = setTimeout(() => {
       this.prefetchTimers.delete(key);
-      if (this.activeStreams || (this.activeJob && !this.activeJob.background)) return;
       if (metadataOnly) {
         const controller = new AbortController();
         this.planPrefetch = controller;
@@ -359,12 +358,14 @@ class StreamService {
         }).finally(() => { if (this.planPrefetch === controller) this.planPrefetch = null; });
         return;
       }
+      // 全量预解密会与正在播放的流抢带宽，仅在空闲时进行；分片计划预热很轻量，不受此限。
+      if (this.activeStreams || (this.activeJob && !this.activeJob.background)) return;
       this.getDecryptedBuffer(vid, quality, { background: true, allowHevc }).then(() => {
         logger.info('StreamService', `[Prefetch] 成功后台预解密下一集视频: vid=${vid}`);
       }).catch(err => {
         logger.warn('StreamService', `[Prefetch] 预加载分集 ${vid} 失败: ${err.message}`);
       });
-    }, 4000);
+    }, 1500);
     timer.unref?.();
     this.prefetchTimers.set(key, timer);
   }
@@ -415,14 +416,28 @@ class StreamService {
       const rawVariants = info.variants?.length ? info.variants : [info];
       // 智能排序：在保持编码与画质层级的前提下，优先排除同层级受限速的节点 (如 v9-reading-video)
       const variants = this.sortVariantsByCdnPriority(rawVariants);
-      const outcome = await this.preparePlanFromCandidates(variants, info, signal);
+      // 编码分层竞速：先在非 HEVC 候选内竞速（H.264 兼容性最好），全部失败再试 HEVC/ByteVC2
+      // 候选，避免 HEVC 节点响应更快时抢到播放权、却在不支持 HEVC 的设备上解码失败。
+      const isHevcFamily = (codec) => String(codec || '').toLowerCase() === 'bytevc2'
+        || (typeof appSource.isHevcCodec === 'function' && appSource.isHevcCodec(codec));
+      const firstTier = variants.filter(v => !isHevcFamily(v.codec));
+      const secondTier = variants.filter(v => isHevcFamily(v.codec));
+      let outcome = null;
+      if (firstTier.length) outcome = await this.preparePlanFromCandidates(firstTier, info, signal);
+      if (!outcome?.plan && secondTier.length) {
+        const second = await this.preparePlanFromCandidates(secondTier, info, signal);
+        if (second.plan) outcome = second;
+        else if (outcome) outcome = { error: second.error || outcome.error, rangeUnsupported: Boolean(outcome.rangeUnsupported && second.rangeUnsupported) };
+        else outcome = second;
+      }
+      if (!outcome) outcome = { error: new Error('视频源不可用') };
       if (outcome.plan) {
         // Another request may have started serving a plan while this one was preparing.
         const active = this.plans.get(key);
         if (active?.active) return active.plan;
         logger.info('StreamService', `流式分片计划构建完成: vid=${vid}, 大小=${outcome.plan.size} 字节, 耗时=${Date.now() - t0}ms`);
-        this.plans.set(key, { plan: outcome.plan, expires: Date.now() + 90000 });
-        while (this.plans.size > 8 || [...this.plans.values()].reduce((sum, item) => sum + item.plan.bytes, 0) > this.maxPlanBytes) {
+        this.plans.set(key, { plan: outcome.plan, expires: Date.now() + 600000 });
+        while (this.plans.size > 12 || [...this.plans.values()].reduce((sum, item) => sum + item.plan.bytes, 0) > this.maxPlanBytes) {
           this.plans.delete(this.plans.keys().next().value);
         }
         return outcome.plan;
@@ -528,7 +543,7 @@ class StreamService {
       return;
     }
     if (res.destroyed) { this.releaseStreamSlot(); return; }
-    this.planPrefetch?.abort();
+    // 不再中止下一集的分片计划预热：它只是轻量拉取元数据，中止反而让每次切集/拖动都重新冷启构建。
     const controller = new AbortController();
     this.streamControllers.add(controller);
     const disconnected = () => { if (!res.writableEnded) controller.abort(new Error('Playback disconnected')); };

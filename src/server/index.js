@@ -120,6 +120,17 @@ app.post('/api/system/update/apply', async (_req, res) => {
   }
 });
 
+// 服务端代查更新：渲染层直连 GitHub/jsDelivr 失败时，客户端改走这条本地服务端路径兜底。
+app.get('/api/system/update/check', async (_req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try {
+    const latest = await updateService.fetchLatest();
+    res.json({ version: require('../../package.json').version, latest });
+  } catch (error) {
+    sendApiError(res, error);
+  }
+});
+
 /**
  * 获取当前活跃匿名设备信息
  */
