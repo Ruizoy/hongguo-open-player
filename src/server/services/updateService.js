@@ -21,7 +21,16 @@
 // Auto-install is Windows packaged builds only; anything else reports
 // phase 'manual' and the client falls back to opening the download page.
 
-const fs = require('node:fs');
+// All file operations in this module MUST bypass Electron's asar-patched fs:
+// the patch treats any path ending in .asar as an archive, so writing,
+// copying or even stat-ing the staged/installed app.asar through it throws
+// "Invalid package <path>" — this is why self-install always failed on real
+// machines while plain-Node simulations passed. `original-fs` is Electron's
+// unpatched fs; outside Electron (dev/tests) it does not exist and node:fs
+// is already unpatched, so falling back is safe.
+const fs = (() => {
+  try { return require('original-fs'); } catch (_) { return require('node:fs'); }
+})();
 const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
