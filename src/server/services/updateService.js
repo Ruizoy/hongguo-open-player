@@ -85,7 +85,10 @@ function isAllowedDownloadUrl(urlStr) {
       h === 'drive.usercontent.google.com' ||
       h.endsWith('.googleusercontent.com') ||
       h === 'github.com' ||
-      h.endsWith('.githubusercontent.com');
+      h.endsWith('.githubusercontent.com') ||
+      // Rui's own LXI.be mirror host (release zips mirrored there since 1.1.6;
+      // latest.json points at it from 1.1.8 onward).
+      h === 'zrz.lxi.be';
   } catch (_) {
     return false;
   }

@@ -40,6 +40,8 @@ test('isAllowedDownloadUrl only allows https on trusted hosts', () => {
   assert.equal(isAllowedDownloadUrl('https://drive.google.com/file/d/1/view'), true);
   assert.equal(isAllowedDownloadUrl('https://github.com/Ruizoy/x/releases'), true);
   assert.equal(isAllowedDownloadUrl('https://objects.githubusercontent.com/x'), true);
+  assert.equal(isAllowedDownloadUrl('https://zrz.lxi.be/hongguo-open-player-1.1.7-win-x64.zip'), true);
+  assert.equal(isAllowedDownloadUrl('https://other.lxi.be/x.zip'), false);
   assert.equal(isAllowedDownloadUrl('http://drive.google.com/file/d/1/view'), false);
   assert.equal(isAllowedDownloadUrl('https://evil.example.com/update.zip'), false);
   assert.equal(isAllowedDownloadUrl('not a url'), false);
