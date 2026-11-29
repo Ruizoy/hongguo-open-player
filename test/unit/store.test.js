@@ -107,3 +107,30 @@ test('player preferences persist with existing data and reject invalid values', 
   assert.throws(() => loaded.updatePreferences({ danmakuLikesPriority: 'not-a-bool' }));
   assert.throws(() => loaded.updatePreferences({ arbitrary: true }));
 });
+
+test('store converts HEIC covers to the JPEG variant on write and on read of legacy data', async t => {
+  const heic = 'https://p3-novel.byteimg.com/novel-pic/abc123~tplv-shrink:300:400.heic';
+  const jpeg = 'https://p3-novel.byteimg.com/novel-pic/abc123~tplv-shrink:640:0.image';
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'player-cover-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = new Store(dir);
+  await store.updateProgress({ series_id: '123', series_title: '剧目', cover: heic, episode_index: 2, position_sec: 5 });
+  assert.equal(store.getSeriesProgress('123').cover, jpeg);
+  assert.equal(store.getHistory()[0].cover, jpeg);
+  await store.toggleFavorite({ series_id: '123', series_title: '剧目', cover: heic });
+  assert.equal(store.getFavorites()[0].cover, jpeg);
+
+  // 旧版本写入的原始 HEIC 封面：重新加载后读时转换，无需重存即可恢复显示
+  const legacyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'player-cover-legacy-'));
+  t.after(() => fs.rmSync(legacyDir, { recursive: true, force: true }));
+  const legacy = {
+    history: { '456': { series_id: '456', series_title: '旧剧', cover: heic, episode_index: 1, vid: '', position_sec: 0, duration_sec: 0, watched_indexes: [], updated_at: 1 } },
+    favorites: { '456': { series_id: '456', series_title: '旧剧', cover: heic, updated_at: 1 } },
+    searchHistory: [],
+    preferences: {}
+  };
+  fs.writeFileSync(path.join(legacyDir, 'user_data.json'), JSON.stringify(legacy));
+  const healed = new Store(legacyDir);
+  assert.equal(healed.getHistory()[0].cover, jpeg);
+  assert.equal(healed.getFavorites()[0].cover, jpeg);
+});

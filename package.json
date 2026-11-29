@@ -1,7 +1,7 @@
 {
   "name": "hongguo-open-player",
-  "version": "1.1.4",
-  "description": "红果开源播放器原生桌面版 (支持 macOS / Windows 跨平台原生应用 / 实时流式解密 / 沉浸式竖屏观影)",
+  "version": "1.1.5",
+  "description": "\u7ea2\u679c\u5f00\u6e90\u64ad\u653e\u5668\u539f\u751f\u684c\u9762\u7248 (\u652f\u6301 macOS / Windows \u8de8\u5e73\u53f0\u539f\u751f\u5e94\u7528 / \u5b9e\u65f6\u6d41\u5f0f\u89e3\u5bc6 / \u6c89\u6d78\u5f0f\u7ad6\u5c4f\u89c2\u5f71)",
   "main": "src/electron/main.js",
   "repository": {
     "type": "git",
@@ -37,8 +37,8 @@
   },
   "build": {
     "appId": "com.zfdang.hongguo.openplayer",
-    "productName": "红果开源播放器",
-    "copyright": "Copyright © 2026",
+    "productName": "\u7ea2\u679c\u5f00\u6e90\u64ad\u653e\u5668",
+    "copyright": "Copyright \u00a9 2026",
     "publish": null,
     "electronDownload": {
       "mirror": "https://npmmirror.com/mirrors/electron/"
@@ -78,7 +78,7 @@
       "gatekeeperAssess": false
     },
     "dmg": {
-      "title": "安装 红果开源播放器",
+      "title": "\u5b89\u88c5 \u7ea2\u679c\u5f00\u6e90\u64ad\u653e\u5668",
       "contents": [
         {
           "x": 130,
@@ -131,7 +131,7 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "红果开源播放器",
+      "shortcutName": "\u7ea2\u679c\u5f00\u6e90\u64ad\u653e\u5668",
       "artifactName": "${name}-${version}-win-${arch}-setup.${ext}"
     },
     "portable": {

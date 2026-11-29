@@ -2,6 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const { randomUUID } = require('node:crypto');
+const { catalogCover } = require('../native/hongguo-app-catalog');
 
 class StoreService {
   constructor(dataDir = process.env.HONGGUO_DATA_DIR || path.join(__dirname, '../../../data')) {
@@ -185,7 +186,7 @@ class StoreService {
     const progress = {
       series_id: sid,
       series_title: item.series_title || '',
-      cover: item.cover || '',
+      cover: catalogCover(item.cover || ''),
       episode_index: Number(item.episode_index) || 1,
       vid: String(item.vid || ''),
       position_sec: Number(item.position_sec) || 0,
@@ -201,7 +202,10 @@ class StoreService {
    */
   getHistory() {
     this.reloadDiskStateIfNeeded();
-    return Object.values(this.state.history).sort((a, b) => (b.updated_at || 0) - (a.updated_at || 0));
+    // 读时转换：旧版本存下的 HEIC 封面无需重存即可恢复显示
+    return Object.values(this.state.history)
+      .map(item => ({ ...item, cover: catalogCover(item.cover || '') }))
+      .sort((a, b) => (b.updated_at || 0) - (a.updated_at || 0));
   }
 
   /**
@@ -224,7 +228,7 @@ class StoreService {
       const exists = Object.hasOwn(favorites, sid);
       if (exists) delete favorites[sid];
       else favorites[sid] = {
-        series_id: sid, series_title: series.series_title || '', cover: series.cover || '',
+        series_id: sid, series_title: series.series_title || '', cover: catalogCover(series.cover || ''),
         episode_count: series.episode_count || series.total || 0, updated_at: Date.now()
       };
       return { state: { ...state, favorites }, result: !exists };
@@ -236,7 +240,9 @@ class StoreService {
    */
   getFavorites() {
     this.reloadDiskStateIfNeeded();
-    return Object.values(this.state.favorites).sort((a, b) => (b.updated_at || 0) - (a.updated_at || 0));
+    return Object.values(this.state.favorites)
+      .map(item => ({ ...item, cover: catalogCover(item.cover || '') }))
+      .sort((a, b) => (b.updated_at || 0) - (a.updated_at || 0));
   }
 
   /**

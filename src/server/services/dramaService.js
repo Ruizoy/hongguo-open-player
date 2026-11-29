@@ -125,10 +125,13 @@ class DramaService {
       throw new Error('未获取到该短剧的分集列表');
     }
     logger.info('DramaService', `成功获取短剧详情: 《${data.series_title || ''}》(seriesId=${sid}), 共 ${data.episodes.length} 集, 耗时 ${Date.now() - t0}ms`);
+    // 详情封面可能是 HEIC，Chromium 无法解码；与目录一致转换为可显示的 JPEG 变体，
+    // 否则播放页保存到历史/收藏的封面会全部显示“暂无封面”。
+    const cover = hgCatalog.catalogCover(data.cover);
     return {
       series_id: sid,
       series_title: data.series_title || '',
-      cover: data.cover || '',
+      cover,
       total: data.total || data.episodes.length,
       intro: data.intro || '',
       tags: Array.isArray(data.tags) ? data.tags : [],
@@ -141,7 +144,7 @@ class DramaService {
         title: ep.title ? String(ep.title) : `第 ${ep.vid_index} 集`,
         series_id: sid,
         series_title: ep.series_title || data.series_title,
-        cover: ep.cover || data.cover
+        cover: hgCatalog.catalogCover(ep.cover) || cover
       }))
     };
   }
