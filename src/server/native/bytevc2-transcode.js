@@ -56,7 +56,8 @@ async function transcodeBytevc2(buffer, key, signal) {
       };
       const child = spawn(binaryPath(), ['-hide_banner', '-loglevel', 'error', '-nostdin',
         ...(key.length ? ['-decryption_key', key.toString('hex')] : []),
-        '-i', input, '-map', '0:v:0', '-map', '0:a:0?', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '25',
+        '-i', input, '-map', '0:v:0', '-map', '0:a:0?', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21',
+        '-maxrate', '10M', '-bufsize', '20M',
         '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-movflags', '+faststart', '-y', output],
       { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
       const abort = () => child.kill();
@@ -64,7 +65,7 @@ async function transcodeBytevc2(buffer, key, signal) {
       timer.unref?.();
       const sizeCheck = setInterval(() => {
         fs.stat(output).then(stat => {
-          if (stat.size >= 128 * 1024 * 1024 && !settled) {
+          if (stat.size >= 256 * 1024 * 1024 && !settled) {
             stoppedReason = 'ByteVC2 视频转换结果过大';
             child.kill();
           }
@@ -83,7 +84,7 @@ async function transcodeBytevc2(buffer, key, signal) {
       if (signal?.aborted) abort();
     });
     const stat = await fs.stat(output);
-    if (!stat.size || stat.size >= 128 * 1024 * 1024) throw new Error('ByteVC2 视频转换结果过大或为空');
+    if (!stat.size || stat.size >= 256 * 1024 * 1024) throw new Error('ByteVC2 视频转换结果过大或为空');
     return await fs.readFile(output, { signal });
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
@@ -103,7 +104,8 @@ async function* streamBytevc2(buffer, key, signal) {
     await fs.writeFile(input, buffer, { mode: 0o600, signal });
     child = spawn(binaryPath(), ['-hide_banner', '-loglevel', 'error', '-nostdin',
       ...(key.length ? ['-decryption_key', key.toString('hex')] : []),
-      '-i', input, '-map', '0:v:0', '-map', '0:a:0?', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '25',
+      '-i', input, '-map', '0:v:0', '-map', '0:a:0?', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21',
+      '-maxrate', '10M', '-bufsize', '20M',
       '-pix_fmt', 'yuv420p', '-g', '30', '-c:a', 'aac', '-movflags', 'frag_keyframe+empty_moov+default_base_moof',
       '-f', 'mp4', 'pipe:1'], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     let errors = '';
@@ -121,7 +123,7 @@ async function* streamBytevc2(buffer, key, signal) {
     for await (const chunk of child.stdout) {
       signal?.throwIfAborted();
       size += chunk.length;
-      if (size > 128 * 1024 * 1024) throw new Error('ByteVC2 视频转换结果过大');
+      if (size > 256 * 1024 * 1024) throw new Error('ByteVC2 视频转换结果过大');
       yield chunk;
     }
     const result = await completion;
