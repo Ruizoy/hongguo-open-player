@@ -83,7 +83,7 @@ function feedClient(extraFetch, overrides) {
 const feedIds = state => Array.from(state.feedItems.value, i => i.series_id);
 
 test('enterFeed preloads three catalog pages into the pool, opens item 1 with the shared stream-url policy', async () => {
-  const { state, requests } = feedClient();
+  const { state, requests } = feedClient(null, { Math: identityMath() }); // 恒等随机冻结洗牌，本用例按目录原序断言
   await state.enterFeed();
   await flush();
   assert.equal(state.viewMode.value, 'feed');
@@ -225,7 +225,7 @@ test('feed slide styles are exact stage offsets at rest; multi-step jumps settle
 });
 
 test('feed resumes from saved_progress episode and position like the theater does', async () => {
-  const { state } = feedClient();
+  const { state } = feedClient(null, { Math: identityMath() });
   await state.enterFeed();
   const third = state.feedItems.value[2];
   await state.ensureFeedDetail(third);
@@ -234,7 +234,7 @@ test('feed resumes from saved_progress episode and position like the theater doe
 });
 
 test('feed episode auto-advance stays in the drama, then moves to the next drama at the end', async () => {
-  const { state } = feedClient();
+  const { state } = feedClient(null, { Math: identityMath() });
   await state.enterFeed();
   await flush();
   const first = state.feedItems.value[0];
@@ -246,7 +246,7 @@ test('feed episode auto-advance stays in the drama, then moves to the next drama
 });
 
 test('feed decode failure engages the per-episode hevc=0 fallback and prefetches the next episode transcoded', async () => {
-  const { state, requests } = feedClient();
+  const { state, requests } = feedClient(null, { Math: identityMath() });
   await state.enterFeed();
   await flush();
   const first = state.feedItems.value[0];
@@ -353,7 +353,7 @@ test('test builds skip the automatic update check; release builds still see it',
 
 // ---------- 1.2.0-test2 本地个性化重排 ----------
 
-function tasteClient({ catalog, history = [], favorites = [], details = {} }) {
+function tasteClient({ catalog, history = [], favorites = [], details = {} }, overrides) {
   return feedClient(async url => {
     if (url === '/api/history') return response(history);
     if (url === '/api/favorites') return response(favorites);
@@ -367,10 +367,36 @@ function tasteClient({ catalog, history = [], favorites = [], details = {} }) {
       if (details[id]) return response(details[id]);
     }
     return null;
-  });
+  }, overrides);
 }
 
 const dramaRow = (id, tags, episode_count = 8) => ({ series_id: id, series_title: id, cover: `cover-${id}`, episode_count, tags });
+
+// ---------- 1.2.1 洗牌测试用的 Math 注入（VM sandbox 的 Math 可被 overrides 覆盖） ----------
+// 固定种子 PRNG（mulberry32）：同一种子必然同序，杜绝概率性 flaky 断言
+function seededMath(seed) {
+  let a = seed >>> 0;
+  const m = {};
+  for (const k of Object.getOwnPropertyNames(Math)) m[k] = Math[k];
+  m.random = () => {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  return m;
+}
+
+// random 恒近 1：Fisher–Yates 每步 j==i（恒等洗牌）、加权采样 key 按权重单调——
+// 给只验结构（合并/切流/缓存）不验顺序的用例保住旧的确定性断言
+function identityMath() {
+  const m = {};
+  for (const k of Object.getOwnPropertyNames(Math)) m[k] = Math[k];
+  m.random = () => 0.999999999;
+  return m;
+}
+
+const sortedIds = state => [...feedIds(state)].sort();
 
 test('personalized ranking: in-progress first, favorite-genre ahead, finished removed', async () => {
   const { state } = tasteClient({
@@ -391,11 +417,15 @@ test('personalized ranking: in-progress first, favorite-genre ahead, finished re
   });
   await state.enterFeed();
   await flush();
-  // 画像：古装 = 收藏 3 + h2 历史 1 = 4；都市 = h1 历史 1。h1 追一半置顶，h2 已看完剔除
-  assert.deepEqual(feedIds(state), ['h1', 'b', 'a', 'c', 'd']);
+  // 画像：古装 = 收藏 3 + h2 历史 1 = 4；都市 = h1 历史 1。h1 追一半置顶（洗牌不动置顶块），
+  // h2 已看完剔除；其余 4 部按口味加权随机（顺序每次启动不同，只断言置顶与集合）
+  const ids = feedIds(state);
+  assert.equal(ids[0], 'h1');
+  assert.deepEqual([...ids].sort(), ['a', 'b', 'c', 'd', 'h1']);
+  assert.ok(!ids.includes('h2'));
 });
 
-test('personalized ranking: cold start with too little local data keeps the hot order untouched', async () => {
+test('personalized ranking: cold start with too little local data shuffles the hot pool without filtering', async () => {
   const { state } = tasteClient({
     catalog: {
       results: [dramaRow('a', ['都市']), dramaRow('b', ['古装']), dramaRow('h2', ['古装'], 3)],
@@ -408,11 +438,11 @@ test('personalized ranking: cold start with too little local data keeps the hot 
   });
   await state.enterFeed();
   await flush();
-  // 历史+收藏只有 1 条 < 冷启动阈值 3：不重排、连看完的也不剔除
-  assert.deepEqual(feedIds(state), ['a', 'b', 'h2']);
+  // 历史+收藏只有 1 条 < 冷启动阈值 3：不按口味排、连看完的也不剔除，只纯洗牌（集合不变）
+  assert.deepEqual(sortedIds(state), ['a', 'b', 'h2']);
 });
 
-test('personalized ranking: empty history and favorites fall back to the raw hot order', async () => {
+test('personalized ranking: empty history and favorites shuffle the raw hot pool as-is', async () => {
   const { state } = tasteClient({
     catalog: { results: [dramaRow('a', ['都市']), dramaRow('b', ['古装'])], hasMore: false },
     history: [],
@@ -420,7 +450,8 @@ test('personalized ranking: empty history and favorites fall back to the raw hot
   });
   await state.enterFeed();
   await flush();
-  assert.deepEqual(feedIds(state), ['a', 'b']);
+  // 冷启动纯洗牌：不丢不重，集合与热门池一致
+  assert.deepEqual(sortedIds(state), ['a', 'b']);
 });
 
 test('personalized ranking: finished dramas backfill in original order when the pool drops below the floor', async () => {
@@ -439,8 +470,13 @@ test('personalized ranking: finished dramas backfill in original order when the 
   });
   await state.enterFeed();
   await flush();
-  // 未看完只剩 k5/k6（2 部 < 下限 5）→ 按目录原序回补 k1/k2/k3 到 5 部，k4 仍剔除
-  assert.deepEqual(feedIds(state), ['k5', 'k6', 'k1', 'k2', 'k3']);
+  // 未看完只剩 k5/k6（2 部 < 下限 5）→ 按目录原序回补 k1/k2/k3 到 5 部，k4 仍剔除；
+  // k5/k6 是仅剩的未看完（无分，参与洗牌，两者相对顺序不定），回补段顺序口径不变
+  const ids = feedIds(state);
+  assert.equal(ids.length, 5);
+  assert.deepEqual([...ids.slice(0, 2)].sort(), ['k5', 'k6']);
+  assert.deepEqual(ids.slice(2), ['k1', 'k2', 'k3']);
+  assert.ok(!ids.includes('k4'));
 });
 
 test('personalized ranking: paginated candidates are scored within their batch and appended without moving shown items', async () => {
@@ -457,12 +493,17 @@ test('personalized ranking: paginated candidates are scored within their batch a
   });
   await state.enterFeed();
   await flush();
-  assert.deepEqual(feedIds(state), ['m1', 'm2', 'm3', 'm4', 'm5', 'm6']);
+  // 首屏池同分洗牌（顺序不定），先钉住集合与当时的实际序列
+  assert.deepEqual(sortedIds(state), ['m1', 'm2', 'm3', 'm4', 'm5', 'm6']);
+  const shown = feedIds(state);
   state.setFeedIndex(3);
   await flush();
   await flush();
-  // 第 4 页新批次：z1（古装，画像权重 6）在批内排到 z2 前面，但整批只接在已展示序列尾部
-  assert.deepEqual(feedIds(state), ['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'z1', 'z2']);
+  // 第 4 页新批次：z1（古装，画像权重 6）在批内排到 z2 前面，但整批只接在已展示序列尾部，
+  // 已展示的前 6 部顺序逐位不动（续页不重洗）
+  const ids = feedIds(state);
+  assert.deepEqual(ids.slice(0, 6), shown);
+  assert.deepEqual(ids.slice(6), ['z1', 'z2']);
 });
 
 test('personalized ranking: a drama proven finished by its detail is dropped at activation time', async () => {
@@ -485,9 +526,249 @@ test('personalized ranking: a drama proven finished by its detail is dropped at 
   await state.enterFeed();
   await flush();
   await flush();
-  // w1 历史里没有总集数判不出来，详情坐实全集看完 → 激活时剔除，w2 顶上成为当前
-  assert.deepEqual(feedIds(state), ['w2', 'w3']);
-  assert.equal(state.currentFeedItem.value.series_id, 'w2');
+  // w1 历史里没有总集数判不出来，详情坐实全集看完 → 激活时剔除。
+  // 1.2.1 起首屏顺序经洗牌，w1 不一定在第 0 位：若还没被剔除，显式切到它触发激活剔除
+  if (feedIds(state).includes('w1')) {
+    state.setFeedIndex(feedIds(state).indexOf('w1'));
+    await flush();
+    await flush();
+  }
+  assert.deepEqual(sortedIds(state), ['w2', 'w3']);
+  assert.notEqual(state.currentFeedItem.value.series_id, 'w1');
+});
+
+// ---------- 1.2.1 每次启动洗一次牌 ----------
+
+test('shuffle: in-progress block is never shuffled and keeps its ranked order on top', async () => {
+  // p2 口味分（古装 4）高于 p1（都市 1），旧口径置顶块内序就是 [p2, p1]；
+  // hot 是非置顶里的最高口味（古装 4），也不许越过置顶块
+  const build = seed => tasteClient({
+    catalog: {
+      results: [
+        dramaRow('n1', []), dramaRow('p1', ['都市'], 10), dramaRow('n2', ['悬疑']),
+        dramaRow('hot', ['古装']), dramaRow('p2', ['古装'], 10), dramaRow('n3', [])
+      ],
+      hasMore: false
+    },
+    history: [
+      { series_id: 'p1', episode_index: 2, position_sec: 100, duration_sec: 600, watched_indexes: [1] },
+      { series_id: 'p2', episode_index: 2, position_sec: 100, duration_sec: 600, watched_indexes: [1] },
+      { series_id: 'hx', episode_index: 1, position_sec: 10, duration_sec: 500, watched_indexes: [1] }
+    ],
+    favorites: [{ series_id: 'fav1', episode_count: 6 }],
+    details: { fav1: { tags: ['古装'] } }
+  }, { Math: seededMath(seed) });
+  for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
+    const { state } = build(seed);
+    await state.enterFeed();
+    await flush();
+    const ids = feedIds(state);
+    assert.deepEqual(ids.slice(0, 2), ['p2', 'p1'], `seed ${seed}: pinned block intact on top`);
+    assert.deepEqual([...ids.slice(2)].sort(), ['hot', 'n1', 'n2', 'n3'], `seed ${seed}: rest is a permutation`);
+    assert.equal(new Set(ids).size, 6, `seed ${seed}: no loss, no duplication`);
+  }
+});
+
+test('shuffle: same seed reproduces the launch order, different seeds reshuffle', async () => {
+  const rows = ['q1', 'q2', 'q3', 'q4', 'q5', 'q6', 'q7', 'q8'].map(id => dramaRow(id, []));
+  const build = seed => tasteClient({
+    catalog: { results: rows, hasMore: false },
+    history: [
+      { series_id: 'hx1', episode_index: 1, position_sec: 5, duration_sec: 500, watched_indexes: [1] },
+      { series_id: 'hx2', episode_index: 1, position_sec: 5, duration_sec: 500, watched_indexes: [1] },
+      { series_id: 'hx3', episode_index: 1, position_sec: 5, duration_sec: 500, watched_indexes: [1] }
+    ],
+    favorites: []
+  }, { Math: seededMath(seed) });
+  const orderOf = async seed => {
+    const { state } = build(seed);
+    await state.enterFeed();
+    await flush();
+    return feedIds(state);
+  };
+  const a = await orderOf(7);
+  const b = await orderOf(7);
+  const c = await orderOf(8);
+  assert.deepEqual(b, a, 'same seed → same order (test harness is deterministic)');
+  assert.notDeepEqual(c, a, 'different seed → different order');
+  assert.deepEqual([...a].sort(), [...rows.map(r => r.series_id)].sort(), 'order is a permutation of the pool');
+});
+
+test('shuffle: taste weight still biases the weighted draw toward the front', async () => {
+  // heavy 的口味分 = 收藏 3 × 10 条历史同标签叠满：用 4 个收藏各带「武侠」把权重顶到 12+，
+  // 其余 5 部无标签（权重基数 1）。Efraimidis–Spirakis 下 heavy 居首概率 ≈ 13/(13+5) ≈ 0.72
+  const build = seed => tasteClient({
+    catalog: {
+      results: [dramaRow('heavy', ['武侠']), dramaRow('z1', []), dramaRow('z2', []), dramaRow('z3', []), dramaRow('z4', []), dramaRow('z5', [])],
+      hasMore: false
+    },
+    history: [{ series_id: 'hx', episode_index: 1, position_sec: 5, duration_sec: 500, watched_indexes: [1] }],
+    favorites: [1, 2, 3, 4].map(i => ({ series_id: `fv${i}`, episode_count: 6 })),
+    details: Object.fromEntries([1, 2, 3, 4].map(i => [`fv${i}`, { tags: ['武侠'] }]))
+  }, { Math: seededMath(seed) });
+  let firstCount = 0;
+  const trials = 40;
+  for (let seed = 1; seed <= trials; seed++) {
+    const { state } = build(seed);
+    await state.enterFeed();
+    await flush();
+    if (feedIds(state)[0] === 'heavy') firstCount++;
+  }
+  assert.ok(firstCount >= 20, `heavy taste item leads in ${firstCount}/${trials} launches (uniform would be ~${Math.round(trials / 6)})`);
+});
+
+test('shuffle: cold start is a pure shuffle of the hot pool and varies by launch', async () => {
+  const rows = ['d1', 'd2', 'd3', 'd4', 'd5', 'd6'].map(id => dramaRow(id, []));
+  const build = seed => tasteClient({
+    catalog: { results: rows, hasMore: false },
+    history: [],
+    favorites: []
+  }, { Math: seededMath(seed) });
+  const orderOf = async seed => {
+    const { state } = build(seed);
+    await state.enterFeed();
+    await flush();
+    return feedIds(state);
+  };
+  const a = await orderOf(11);
+  const b = await orderOf(12);
+  assert.deepEqual([...a].sort(), rows.map(r => r.series_id), 'cold pool kept whole');
+  assert.notDeepEqual(b, a, 'each cold launch shuffles anew');
+});
+
+test('shuffle: switching streams and back never reshuffles a cached pool', async () => {
+  const { state } = kindClient({
+    'comic-drama': { 1: ['c1', 'c2', 'c3', 'c4'] },
+    'ai-drama': { 1: ['a1', 'a2'] },
+    'real-drama': { 1: ['r1', 'r2', 'r3'] }
+  }, { Math: seededMath(99) });
+  await state.enterFeed();
+  await flush();
+  const comicOrder = feedIds(state);
+  assert.equal(comicOrder.length, 6);
+  await state.enterFeed('real');
+  await flush();
+  const realOrder = feedIds(state);
+  assert.deepEqual([...realOrder].sort(), ['r1', 'r2', 'r3']);
+  await state.enterFeed('comic');
+  await flush();
+  assert.deepEqual(feedIds(state), comicOrder, 'comic pool returns exactly as first shuffled');
+  await state.enterFeed('real');
+  await flush();
+  assert.deepEqual(feedIds(state), realOrder, 'real pool also keeps its first shuffle');
+});
+
+// ---------- 1.2.1 推荐流「划过不记」：看够两集才写历史 ----------
+
+// 捕获 /api/progress 的写入（其余请求穿透到 feedClient 默认 mock）
+function progressCapture() {
+  const posts = [];
+  const extraFetch = async (url, options) => {
+    if (url === '/api/progress') { posts.push(JSON.parse(options.body)); return response({}); }
+    return null;
+  };
+  return { posts, extraFetch };
+}
+
+test('history gate: skimming a single episode in the feed writes no history at all', async () => {
+  const { posts, extraFetch } = progressCapture();
+  const { state } = feedClient(extraFetch, { Math: identityMath() });
+  await state.enterFeed();
+  await flush();
+  const first = state.feedItems.value[0]; // s1（共 2 集）
+  assert.equal(first.series_id, 's1');
+  state.onFeedPlay(first);   // 播第 1 集
+  state.onFeedPause(first);  // 暂停落盘 → 被门槛拦下
+  state.setFeedIndex(1);     // 划走，切滑块落盘 → 拦下
+  await flush();
+  state.exitFeed();          // 退出推荐落盘 → 拦下
+  assert.deepEqual(posts, [], 'a skimmed drama leaves no history record');
+});
+
+test('history gate: reaching a second distinct episode starts recording from then on', async () => {
+  const { posts, extraFetch } = progressCapture();
+  const { state } = feedClient(extraFetch, { Math: identityMath() });
+  await state.enterFeed();
+  await flush();
+  const first = state.feedItems.value[0]; // s1: a1/a2 两集
+  state.onFeedPlay(first);                 // 第 1 集起播
+  state.onFeedPause(first);
+  assert.equal(posts.length, 0, 'still gated after episode 1 alone');
+  assert.equal(state.advanceFeedEpisode(first), true, 'auto-advance into episode 2');
+  assert.equal(posts.length, 0, 'the pre-advance save is gated too');
+  state.onFeedPlay(first);                 // 第 2 集（不同集号）起播 → 达标
+  assert.equal(posts.length, 1, 'first history record lands when episode 2 starts');
+  assert.equal(posts[0].series_id, 's1');
+  assert.equal(posts[0].episode_index, 2);
+  assert.deepEqual(posts[0].watched_indexes, [1, 2]);
+  state.onFeedPause(first);                // 达标后照常持续更新进度
+  assert.equal(posts.length, 2);
+});
+
+test('history gate: replaying the same episode does not count toward the threshold', async () => {
+  const { posts, extraFetch } = progressCapture();
+  const { state } = feedClient(extraFetch, { Math: identityMath() });
+  await state.enterFeed();
+  await flush();
+  const first = state.feedItems.value[0];
+  state.onFeedPlay(first);   // 第 1 集
+  state.onFeedPause(first);
+  state.onFeedPlay(first);   // 同集重播：不凑数
+  state.onFeedPause(first);
+  state.setFeedIndex(1);
+  await flush();
+  assert.deepEqual(posts, [], 'same-episode replays never arm the gate');
+});
+
+test('history gate: episodes accumulate across separate landings on the same drama', async () => {
+  const { posts, extraFetch } = progressCapture();
+  const { state } = feedClient(extraFetch, { Math: identityMath() });
+  await state.enterFeed();
+  await flush();
+  const first = state.feedItems.value[0]; // s1
+  state.onFeedPlay(first);                 // 第一次落地：播第 1 集
+  state.setFeedIndex(1);                   // 划走（不记）
+  await flush();
+  assert.equal(posts.length, 0);
+  state.setFeedIndex(0);                   // 划回来
+  await flush();
+  assert.equal(state.advanceFeedEpisode(first), true);
+  state.onFeedPlay(first);                 // 第二次落地播到第 2 集 → 累计达标
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].series_id, 's1');
+});
+
+test('history gate: a drama with existing history keeps recording from its first feed episode', async () => {
+  const { posts, extraFetch } = progressCapture();
+  const { state } = feedClient(extraFetch, { Math: identityMath() });
+  await state.enterFeed();
+  await flush();
+  const third = state.feedItems.value[2]; // s3 自带 saved_progress（本就有历史记录）
+  assert.equal(third.series_id, 's3');
+  await state.ensureFeedDetail(third);
+  state.onFeedPlay(third);                 // 本次打开只播了 1 集
+  state.onFeedPause(third);
+  assert.ok(posts.some(p => p.series_id === 's3'), 'resumed dramas are not subject to the gate');
+});
+
+test('history gate: the theater path still records immediately', async () => {
+  const saved = [];
+  const detail = {
+    series_id: 't1', series_title: '剧场剧', cover: '', total: 2, intro: '', is_favorite: false,
+    episodes: [{ vid: 't1a', vid_index: 1 }, { vid: 't1b', vid_index: 2 }],
+    saved_progress: null
+  };
+  const state = client(async (url, options) => {
+    if (url === '/api/progress') { saved.push(JSON.parse(options.body)); return response({}); }
+    return response(detail);
+  });
+  await state.openTheater({ series_id: 't1', series_title: '剧场剧', cover: '' });
+  state.videoEl.value = { duration: 100, currentTime: 10, buffered: { length: 0 }, paused: true, pause() {}, play() { return Promise.resolve(); } };
+  state.onLoadedMetadata();
+  state.onTimeUpdate();
+  state.switchEpisode({ vid_index: 2 }); // 切集即落盘，剧场口径没有两集门槛
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].series_id, 't1');
 });
 
 test('index.html drops every 剧星榜 entry while keeping the other tabs and the shared actor profile', () => {
@@ -629,7 +910,7 @@ test('feed backdrop uses the CDN 48px shrink variant and falls back to the full 
 // ---------- 1.2.0-test5 推荐拆流（漫剧优先） ----------
 
 // 按分类给不同目录结果的 mock：extraFetch 拦截全部 /api/catalog，按 category+page 回数据
-function kindClient(pagesByCategory) {
+function kindClient(pagesByCategory, overrides) {
   return feedClient(async url => {
     if (!url.startsWith('/api/catalog')) return null;
     const q = new URLSearchParams(url.split('?')[1]);
@@ -640,14 +921,14 @@ function kindClient(pagesByCategory) {
       results: ids.map(id => ({ series_id: id, series_title: id, cover: `cover-${id}`, episode_count: 2 })),
       hasMore: false
     });
-  });
+  }, overrides);
 }
 
 test('comic feed merges the comic and AI catalogs by alternating picks, deduped by series', async () => {
   const { state, requests } = kindClient({
     'comic-drama': { 1: ['c1', 'c2', 'shared'] },
     'ai-drama': { 1: ['a1', 'shared', 'a2'] }
-  });
+  }, { Math: identityMath() }); // 本用例只验合并/去重口径，洗牌以恒等随机冻结
   await state.enterFeed();
   await flush();
   assert.equal(state.feedKind.value, 'comic');
@@ -663,7 +944,7 @@ test('real feed draws only from the real-drama catalog', async () => {
     'real-drama': { 1: ['r1', 'r2'] },
     'comic-drama': { 1: ['WRONG-COMIC'] },
     'ai-drama': { 1: ['WRONG-AI'] }
-  });
+  }, { Math: identityMath() });
   await state.enterFeed('real');
   await flush();
   assert.equal(state.feedKind.value, 'real');
@@ -678,7 +959,7 @@ test('switching feeds resets the landing to item 1 and reuses the cached pool on
     'comic-drama': { 1: ['c1', 'c2'] },
     'ai-drama': { 1: ['a1'] },
     'real-drama': { 1: ['r1', 'r2'] }
-  });
+  }, { Math: identityMath() });
   await state.enterFeed();
   await flush();
   assert.deepEqual(feedIds(state), ['c1', 'a1', 'c2']);

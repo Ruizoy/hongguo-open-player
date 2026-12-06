@@ -2609,7 +2609,8 @@ const app = createApp({
     // ===== 推荐流本地个性化（1.2.0-test2）：只用本机现成数据，不依赖任何上游推荐接口 =====
     // 口味画像 = 观影历史（权重 1）+ 收藏（权重 3）的题材/标签频次（标签来自目录结果与详情）；
     // 已看完的剧剔除出流、追一半的剧加权置顶（进流后本就按 saved_progress 续播）；
-    // 历史+收藏不足 FEED_COLD_MIN 条视为冷启动：保持热门榜原始顺序、不过滤不重排。
+    // 历史+收藏不足 FEED_COLD_MIN 条视为冷启动：不剔除、不按口味排，仅对热门池纯洗牌。
+    // 1.2.1：池子初始化时洗一次牌（每次启动顺序不同）；追一半的置顶块不参与洗牌。
     const FEED_INIT_PAGES = 3;   // 首屏预拉页数：先把候选池做大，再在池上重排
     const FEED_INIT_POOL = 30;   // 首屏候选池目标（达到即停，不必拉满 FEED_INIT_PAGES 页）
     const FEED_MIN_POOL = 5;     // 剔除看完后池子低于此数时，按目录原序回补看完的剧至此数
@@ -2622,6 +2623,12 @@ const app = createApp({
       finishedIds: new Set(),  // 已看完（String(series_id)）
       inProgressIds: new Set() // 追一半（String(series_id)）
     };
+    // 1.2.1「划过不记」：推荐流内同一部剧在同一次打开期间实际起播过 ≥2 集（不同集号）
+    // 才允许写观影历史/续播进度；只看 1 集（哪怕整集看完）划走不记。本就有历史记录
+    // （saved_progress）的剧不受门槛影响，续播写入照常。范围仅限推荐流，剧场不受影响。
+    const FEED_HISTORY_MIN_EPISODES = 2;
+    const feedPlayedEps = new Map();  // series_id -> Set(epIndex)：本次打开内推荐流起播过的集
+    const feedHistoryArmed = new Set(); // series_id：已达门槛（或本就有记录），saveFeedProgress 放行
 
     function makeFeedItem(drama) {
       return {
@@ -2754,17 +2761,42 @@ const app = createApp({
       return (feedTaste.inProgressIds.has(String(item.series_id)) ? 10000 : 0) + feedTagScore(item);
     }
 
-    // 候选池打分重排：看完的剔除（池子不足 FEED_MIN_POOL 时按原序回补到该数）、
-    // 追一半的置顶、其余按标签重合度降序（Array#sort 稳定，同分保持目录原序）；冷启动原样返回
+    // 纯洗牌（Fisher–Yates）：冷启动没有画像可用时对热门池原样打乱
+    function shuffleFeedItems(items) {
+      const arr = items.slice();
+      for (let i = arr.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        const tmp = arr[i]; arr[i] = arr[j]; arr[j] = tmp;
+      }
+      return arr;
+    }
+
+    // 加权随机排序（Efraimidis–Spirakis 不放回采样）：key = U^(1/w)，w = 1 + 口味分。
+    // 口味越高的越倾向于靠前，但每次调用顺序都不同；同权重时退化为均匀洗牌
+    function weightedShuffleFeedItems(items) {
+      return items
+        .map(item => ({ item, key: Math.pow(Math.random(), 1 / (1 + Math.max(0, feedTagScore(item)))) }))
+        .sort((a, b) => b.key - a.key)
+        .map(entry => entry.item);
+    }
+
+    // 候选池初始化排序（每次启动、每条流只在 initFeed 里发生一次）：
+    // 看完的剔除（池子不足 FEED_MIN_POOL 时按原序回补到该数）、追一半的置顶且相对
+    // 顺序不变（按分数稳定降序，与旧口径一致，绝不参与洗牌）、其余按口味分加权随机
+    // 重排——口味高的倾向于靠前，但每次打开顺序不同；冷启动对热门池纯洗牌（不剔除）
     function rankFeedCandidates(items) {
-      if (!feedTaste.ready || feedTaste.cold) return items;
+      if (!feedTaste.ready) return items;
+      if (feedTaste.cold) return shuffleFeedItems(items);
       const kept = [];
       const finished = [];
       for (const item of items) {
         (feedTaste.finishedIds.has(String(item.series_id)) ? finished : kept).push(item);
       }
       for (const item of kept) item.feedScore = scoreFeedItem(item);
-      const pool = kept.sort((a, b) => b.feedScore - a.feedScore);
+      const pinned = kept.filter(item => feedTaste.inProgressIds.has(String(item.series_id)));
+      const rest = kept.filter(item => !feedTaste.inProgressIds.has(String(item.series_id)));
+      pinned.sort((a, b) => b.feedScore - a.feedScore);
+      const pool = [...pinned, ...weightedShuffleFeedItems(rest)];
       if (pool.length < FEED_MIN_POOL) pool.push(...finished.slice(0, FEED_MIN_POOL - pool.length));
       return pool;
     }
@@ -2931,6 +2963,8 @@ const app = createApp({
         item.epIndex = target;
         item.resumeSec = resume;
         item.detailFinished = isFeedDetailFinished(detail);
+        // 本就有历史记录的剧：续播写入不受「看够两集」门槛限制
+        if (detail.saved_progress) feedHistoryArmed.add(String(item.series_id));
         return detail;
       } catch (err) {
         console.error('推荐详情加载失败:', err);
@@ -2941,9 +2975,11 @@ const app = createApp({
       }
     }
 
-    // 进度上报与剧场 saveProgressNow 同一接口、同一字段（数据格式不变，正式版可继续读）
+    // 进度上报与剧场 saveProgressNow 同一接口、同一字段（数据格式不变，正式版可继续读）；
+    // 唯一写入口在此收口：未达「看够两集」门槛的剧一律不落盘（划过不记）
     function saveFeedProgress(item) {
       if (!item || !item.detail) return;
+      if (!feedHistoryArmed.has(String(item.series_id))) return;
       const video = feedVideoEl(item);
       const ep = item.episodes.find(e => e.vid_index === item.epIndex);
       fetch('/api/progress', {
@@ -3241,6 +3277,17 @@ const app = createApp({
       const set = watchedMap.value.get(item.series_id) || new Set();
       set.add(item.epIndex);
       watchedMap.value.set(item.series_id, set);
+      // 「看够两集」门槛记账：按剧累计本次打开内起播过的不同集号（同集重播不凑数，
+      // 跨次落地、连播/手点都算）；达标即放行并落一条起步记录，之后照常持续更新
+      const sid = String(item.series_id);
+      const played = feedPlayedEps.get(sid) || new Set();
+      played.add(item.epIndex);
+      feedPlayedEps.set(sid, played);
+      if (played.size >= FEED_HISTORY_MIN_EPISODES && !feedHistoryArmed.has(sid)) {
+        feedHistoryArmed.add(sid);
+        reportClientLog('INFO', `推荐流看够 ${FEED_HISTORY_MIN_EPISODES} 集，开始记录历史: 《${item.series_title}》`);
+        saveFeedProgress(item);
+      }
       if (item === currentFeedItem.value) {
         reportClientLog('INFO', `推荐起播: 《${item.series_title}》 第 ${item.epIndex} 集（HEVC 预检仅参考；默认直出，失败按集兜底）`);
         if (item.switchedAt) {
