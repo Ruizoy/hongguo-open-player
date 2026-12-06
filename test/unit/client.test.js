@@ -1671,7 +1671,7 @@ test('video resolution badge reflects loaded metadata dimensions and keyboard-hi
   assert.equal(state.resolutionText.value, '');
 });
 
-test('client detects unsupported HEVC pre-flight and appends hevc=0 to stream and prefetch URLs', async () => {
+test('client ignores pessimistic HEVC pre-flight: probe-unsupported still plays HEVC direct (1.1.9)', async () => {
   const requests = [];
   const state = client(async url => {
     requests.push(url);
@@ -1682,20 +1682,23 @@ test('client detects unsupported HEVC pre-flight and appends hevc=0 to stream an
       createElement: tag => tag === 'video' ? { canPlayType: () => '' } : {}
     }
   });
-  assert.equal(state.hevcSupported.value, false);
+  // Pre-flight probe reports unsupported, but 1.1.9 keeps HEVC direct by
+  // default (probe is log-only); only a runtime decode failure may engage
+  // the per-episode hevc=0 fallback.
+  assert.equal(state.hevcSupported.value, true);
   state.activeEpisodes.value = [
     { vid: '101', vid_index: 1 },
     { vid: '102', vid_index: 2 },
     { vid: '103', vid_index: 3 }
   ];
   state.activeEpisodeIndex.value = 1;
-  assert.match(state.currentStreamUrl.value, /[?&]hevc=0(?:&|$)/);
+  assert.doesNotMatch(state.currentStreamUrl.value, /[?&]hevc=0(?:&|$)/);
 
   state.isPlaying.value = true;
   state.duration.value = 60;
   state.videoEl.value = { currentTime: 40, playbackRate: 1, buffered: { length: 0 } };
   state.onTimeUpdate();
-  assert.ok(requests.some(u => u.includes('/api/prefetch/102') && u.includes('hevc=0')));
+  assert.ok(requests.some(u => u.includes('/api/prefetch/102') && !u.includes('hevc=0')));
 });
 
 test('client falls back to hevc=0 when runtime onCanPlay reports 0x0 video dimensions', () => {

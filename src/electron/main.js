@@ -3,7 +3,16 @@ const { app, BrowserWindow, Menu, shell, dialog } = require('electron');
 const path = require('path');
 
 // 必须在 app.whenReady 之前注入 Chromium 硬件解码与 macOS VideoToolbox HEVC (H.265) 解码开关
+// ===== 视频解码兼容性（1.1.9 与 jackotom hongguo-drama 的开关组对齐） =====
+// 平台视频是 HEVC(bytevc1)，Chromium 在 Windows 上只能靠硬件解码 HEVC。
+// 若显卡不支持、或被 Chromium 的 GPU 黑名单挡掉，就会出现「黑屏但有声音」，
+// 旧版客户端还会因此把 HEVC 全局判死、每集强制转码（起播等 10–30 秒）。
+// 这里主动开启平台 HEVC 解码并放宽黑名单，能救回相当一部分机器；
+// 仍然不行的，由客户端按集兜底走兼容片源（hevc=0）。
 app.commandLine.appendSwitch('enable-features', 'PlatformHEVCDecoderSupport,PlatformHEVCEncoderSupport');
+app.commandLine.appendSwitch('ignore-gpu-blocklist');
+// 允许在无硬件解码时也尽量使用平台解码器
+app.commandLine.appendSwitch('disable-features', 'UseChromeOSDirectVideoDecoder');
 app.commandLine.appendSwitch('enable-accelerated-video-decode');
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 

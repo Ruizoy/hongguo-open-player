@@ -108,12 +108,15 @@
     <!-- 主体内容区域 -->
     <main class="app-main" :inert="activeActor ? true : undefined" :aria-hidden="activeActor ? 'true' : undefined">
 <!-- 在线更新提示（启动检查 GitHub 仓库 latest.json） -->
+      <!-- 1.1.9：横幅组 fixed 置于顶栏下方（top:60px、全宽、z-index 高于 .theater-view 的 90），
+           观看页也能看到并点击「立即更新」，不再被播放页盖住 -->
+      <div v-if="updateInfo || updateResultNotice" class="update-banner-stack">
       <div v-if="updateInfo" class="update-banner">
         <span v-if="updatePhase === 'idle' || updatePhase === 'error'">发现新版本 v{{ updateInfo.version }}<template v-if="updateInfo.notes">：{{ updateInfo.notes }}</template><template v-if="updatePhase === 'error'">（自动更新失败：{{ updateError }}）</template></span>
         <span v-else-if="updatePhase === 'downloading'">正在下载更新 v{{ updateInfo.version }}：{{ updateProgress }}%</span>
         <span v-else-if="updatePhase === 'verifying'">正在校验更新包…</span>
         <span v-else-if="updatePhase === 'applying'">正在安装更新 v{{ updateInfo.version }}，请稍候…</span>
-        <span v-else>更新已安装，播放器将自动关闭，重新打开即是新版</span>
+        <span v-else>更新已安装，播放器将自动重新打开</span>
         <div v-if="updatePhase === 'downloading' || updatePhase === 'verifying'" class="update-progress"><div class="update-progress-bar" :style="{ width: updateProgress + '%' }"></div></div>
         <button v-if="updatePhase === 'idle' || updatePhase === 'error'" type="button" class="update-banner-btn" @click="startAutoUpdate">立即更新</button>
         <button v-if="updatePhase === 'idle' || updatePhase === 'error'" type="button" class="update-banner-link" @click="openUpdateDownload">手动下载</button>
@@ -123,6 +126,18 @@
       <div v-if="updateResultNotice" class="update-banner update-banner-error">
         <span>{{ updateResultNotice }}</span>
         <button type="button" class="update-banner-link" @click="dismissUpdateResult">知道了</button>
+      </div>
+      </div>
+      <!-- 1.1.9：启动检查发现新版本时直接弹出的模态框（立即更新走既有自动更新流程） -->
+      <div v-if="updateModalVisible && updateInfo" class="update-modal-overlay" @click.self="dismissUpdateModal">
+        <div class="update-modal">
+          <h3 class="update-modal-title">发现新版本 v{{ updateInfo.version }}</h3>
+          <p class="update-modal-notes">{{ updateInfo.notes || '新版本已发布，建议更新到最新版。' }}</p>
+          <div class="update-modal-actions">
+            <button type="button" class="update-banner-btn" @click="confirmUpdateFromModal">立即更新</button>
+            <button type="button" class="update-banner-link" @click="dismissUpdateModal">下次再说</button>
+          </div>
+        </div>
       </div>
       <!-- 快捷搜索推荐标签 -->
       <section v-if="viewMode === 'catalog' && currentTab !== 'history' && currentTab !== 'favorites' && currentTab !== 'actors'" class="chips-bar">

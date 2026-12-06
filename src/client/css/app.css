@@ -3441,7 +3441,13 @@ html.platform-win .app-header { padding-right: 160px; }
 .pip-placeholder-btn:hover { background: #f04b63; }
 
 /* 在线更新提示条 */
+.update-banner-stack { position: fixed; top: 60px; left: 0; right: 0; z-index: 120; display: flex; flex-direction: column; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35); }
 .update-banner { display: flex; align-items: center; gap: 12px; background: #1d2735; color: #dbe4ee; padding: 8px 14px; font-size: 13px; border-bottom: 1px solid #2c3a4d; }
+.update-modal-overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.78); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); z-index: 130; display: flex; align-items: center; justify-content: center; padding: 24px; animation: modal-fade-in 0.22s ease-out; }
+.update-modal { background: var(--bg-card); border: 1px solid var(--border-color); border-radius: 14px; max-width: 420px; width: 100%; padding: 22px 24px; color: #dbe4ee; }
+.update-modal-title { margin: 0 0 10px; font-size: 17px; }
+.update-modal-notes { margin: 0 0 18px; font-size: 13.5px; line-height: 1.65; color: #aeb9c6; white-space: pre-line; }
+.update-modal-actions { display: flex; align-items: center; gap: 14px; }
 .update-banner-error { background: #3a1f24; color: #f3d3d7; border-bottom-color: #5a2b33; }
 .update-banner-btn { background: #e8364f; color: #fff; border: none; border-radius: 6px; padding: 4px 12px; cursor: pointer; font-size: 13px; white-space: nowrap; }
 .update-banner-btn:hover { background: #f04b63; }

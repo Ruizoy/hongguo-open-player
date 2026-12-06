@@ -237,12 +237,29 @@ function defaultQuit() {
   process.exit(0);
 }
 
+// Done-path exit (1.1.9): relaunch before quitting so a successful update
+// brings the player straight back up on the new version, instead of leaving
+// the user staring at a closed app (reported on the 1.1.8 rollout).
+// app.relaunch() is Electron built-in — no external helper script, so the
+// security-software blocking that killed the pre-1.1.1 design cannot recur.
+function defaultRelaunchQuit() {
+  try {
+    const electron = require('electron');
+    if (electron?.app?.quit) {
+      try { electron.app.relaunch(); } catch (_) { /* relaunch is best-effort */ }
+      electron.app.quit();
+      return;
+    }
+  } catch (_) { /* not running under Electron (dev/CLI) */ }
+  process.exit(0);
+}
+
 function createUpdateService(deps = {}) {
   const fetchImpl = deps.fetchImpl || ((...args) => globalThis.fetch(...args));
   const platform = deps.platform || process.platform;
   const execPath = deps.execPath || process.execPath;
   const tmpRoot = deps.tmpRoot || defaultCacheRoot();
-  const quitImpl = deps.quitImpl || defaultQuit;
+  const quitImpl = deps.quitImpl || defaultRelaunchQuit;
   const quitDelayMs = deps.quitDelayMs ?? 2500;
   const currentVersion = deps.currentVersion || require('../../../package.json').version;
 
@@ -393,7 +410,7 @@ function createUpdateService(deps = {}) {
       try { await fs.promises.rm(stagingDir, { recursive: true, force: true }); } catch (_) { /* ignore */ }
       try { await fs.promises.rm(pending.zipPath, { force: true }); } catch (_) { /* ignore */ }
       state = { ...state, phase: 'done' };
-      logger.info('Update', `更新 v${version} 已安装完成，程序将退出，重新打开即是新版`);
+      logger.info('Update', `更新 v${version} 已安装完成，程序将自动重新打开`);
       setTimeout(() => { try { quitImpl(); } catch (_) {} }, quitDelayMs);
     } catch (error) {
       writeUpdateResultFile(pending.dir, { ok: false, version, message: error.message || '安装失败', time: formatResultTime() });

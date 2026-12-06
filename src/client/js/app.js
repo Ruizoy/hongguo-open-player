@@ -660,7 +660,14 @@ const app = createApp({
     // 转码（每集等 10–30 秒）。1.0.9 改为按集兜底，这里清掉旧版留下的标记。
     try { if (typeof localStorage !== 'undefined') localStorage.removeItem('hg-hevc-unsupported'); } catch (_) { /* ignore */ }
 
-    const hevcSupported = ref(probeHevcSupportSync());
+    // 1.1.9 起 HEVC 一律默认直出（与 jackotom 的「先播、失败才兜底」一致）：预检探测
+    // （canPlayType / mediaCapabilities）在 Electron 里出了名的悲观，能硬解也常报不支持，
+    // 旧逻辑据此把 hevcSupported 全局判死、每集强制 hevc=0 转码（起播等 10–30 秒）。
+    // 现在探测只记日志作参考，不再影响选源；真正解不了的集由运行时失败路径按集兜底
+    // （onVideoError code=3 / 画面 0x0 → engageHevcFallback，只切该集并预转下一集）。
+    const hevcSupported = ref(true);
+    const hevcProbeSync = probeHevcSupportSync();
+    let hevcProbeAsync = '';
     let runtimeHevcFallbackTriggered = false;
     // 本次运行中已确认解码失败、需单独走兼容片源（hevc=0）的分集 vid（不跨重启持久化）
     const hevcFallbackVids = new Set();
@@ -693,7 +700,7 @@ const app = createApp({
       hevcPrefetchTimer?.unref?.();
     }
 
-    if (hevcSupported.value && typeof navigator !== 'undefined' && typeof navigator.mediaCapabilities?.decodingInfo === 'function') {
+    if (typeof navigator !== 'undefined' && typeof navigator.mediaCapabilities?.decodingInfo === 'function') {
       navigator.mediaCapabilities.decodingInfo({
         type: 'file',
         video: {
@@ -704,9 +711,8 @@ const app = createApp({
           framerate: 30
         }
       }).then(info => {
-        if (info && info.supported === false) {
-          hevcSupported.value = false;
-        }
+        // 仅留作诊断参考（随起播日志一并上报）：探测说不支持也不改变选源（见上方 1.1.9 说明）
+        if (info) hevcProbeAsync = `supported=${String(info.supported)}, smooth=${String(info.smooth)}, powerEfficient=${String(info.powerEfficient)}`;
       }).catch(() => {});
     }
 
@@ -1755,6 +1761,8 @@ const app = createApp({
 
     // 在线更新检查：启动时拉取 GitHub 仓库的 latest.json，有更高版本时提示下载新版 zip
     const updateInfo = ref(null);
+    // 1.1.9：启动检查发现新版本时直接弹出的模态框（不只是被动横幅，避免漏看）
+    const updateModalVisible = ref(false);
     // 上次自动更新的结果提示（安装脚本写的结果文件）：失败必须让用户看见，不再无声失败
     const updateResultNotice = ref('');
     async function checkLastUpdateResult() {
@@ -1839,6 +1847,7 @@ const app = createApp({
         const { version, latest } = await queryUpdate();
         if (latest && latest.version && latest.zip && isNewerVersion(latest.version, version)) {
           updateInfo.value = { version: latest.version, zip: latest.zip, notes: latest.notes || '' };
+          updateModalVisible.value = true;
         }
       } catch (_) { /* 离线或仓库不可达时静默 */ }
     }
@@ -1860,8 +1869,10 @@ const app = createApp({
     function openUpdateDownload() {
       if (updateInfo.value?.zip) window.open(updateInfo.value.zip, '_blank');
     }
-    function dismissUpdate() { updateInfo.value = null; }
-    // 一键更新：服务端在后台下载并校验更新包，完成后由程序自己安装（不拉起任何外部脚本），装完自动关闭，重新打开即是新版。
+    function dismissUpdate() { updateInfo.value = null; updateModalVisible.value = false; }
+    function dismissUpdateModal() { updateModalVisible.value = false; }
+    function confirmUpdateFromModal() { updateModalVisible.value = false; startAutoUpdate(); }
+    // 一键更新：服务端在后台下载并校验更新包，完成后由程序自己安装（不拉起任何外部脚本），装完自动重新打开（1.1.9 起 app.relaunch()）。
     const updatePhase = ref('idle'); // idle | downloading | verifying | ready | applying | done | error | manual
     const updateProgress = ref(0);
     const updateError = ref('');
@@ -1884,7 +1895,7 @@ const app = createApp({
           const applyData = applyRes ? await applyRes.json().catch(() => null) : null;
           if (applyData && applyData.phase === 'done') {
             updatePhase.value = 'done';
-            notify('更新已安装，播放器将自动关闭，重新打开就是新版');
+            notify('更新已安装，播放器将自动重新打开');
           } else {
             updatePhase.value = 'error';
             updateError.value = (applyData && applyData.error) || '安装失败';
@@ -2054,7 +2065,7 @@ const app = createApp({
       markWatched(activeEpisodeIndex.value);
       if (navigator.mediaSession) navigator.mediaSession.playbackState = 'playing';
       isBuffering.value = false;
-      reportClientLog('INFO', `播放器起播: 《${activeSeries.value?.series_title || ''}》 第 ${activeEpisodeIndex.value} 集`);
+      reportClientLog('INFO', `播放器起播: 《${activeSeries.value?.series_title || ''}》 第 ${activeEpisodeIndex.value} 集（HEVC 预检仅参考: canPlayType=${hevcProbeSync ? '支持' : '不支持'}${hevcProbeAsync ? `, mediaCapabilities ${hevcProbeAsync}` : ''}；默认直出，失败按集兜底）`);
       resetControlsTimer();
     }
 
@@ -2581,6 +2592,9 @@ const app = createApp({
       onEnterPictureInPicture,
       onLeavePictureInPicture,
       updateInfo,
+      updateModalVisible,
+      dismissUpdateModal,
+      confirmUpdateFromModal,
       updateResultNotice,
       dismissUpdateResult,
       openUpdateDownload,
