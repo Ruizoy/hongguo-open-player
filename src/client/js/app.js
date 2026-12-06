@@ -716,14 +716,15 @@ const app = createApp({
       }).catch(() => {});
     }
 
-    // 当前播放直链 (通过本地边下边解代理)
-    const currentStreamUrl = computed(() => {
-      const ep = activeEpisodes.value.find(e => e.vid_index === activeEpisodeIndex.value);
+    // 播放直链构造（剧场与推荐共用同一套选源策略：MSE 优先、HEVC 默认直出、
+    // 按集兜底 hevc=0、next_vid(s) 让服务端预取后续分集实现无感预加载）
+    function buildStreamUrl(episodes, epIndex, refreshTick) {
+      const ep = episodes.find(e => e.vid_index === epIndex);
       if (!ep || !ep.vid) return '';
       // 计算后续分集便于服务端批量拉取与无感预加载
-      const nextEp1 = activeEpisodes.value.find(e => e.vid_index === activeEpisodeIndex.value + 1);
-      const nextEp2 = activeEpisodes.value.find(e => e.vid_index === activeEpisodeIndex.value + 2);
-      const nextEp3 = activeEpisodes.value.find(e => e.vid_index === activeEpisodeIndex.value + 3);
+      const nextEp1 = episodes.find(e => e.vid_index === epIndex + 1);
+      const nextEp2 = episodes.find(e => e.vid_index === epIndex + 2);
+      const nextEp3 = episodes.find(e => e.vid_index === epIndex + 3);
       const nextList = [nextEp1?.vid, nextEp2?.vid, nextEp3?.vid].filter(Boolean);
       const params = [];
       if (window.Bytevc2Stream?.supported()) params.push('mse=1');
@@ -731,9 +732,12 @@ const app = createApp({
       if (!hevcSupported.value || hevcFallbackVids.has(ep.vid)) params.push('hevc=0');
       if (nextEp1?.vid) params.push(`next_vid=${encodeURIComponent(nextEp1.vid)}`);
       if (nextList.length > 1) params.push(`next_vids=${encodeURIComponent(nextList.join(','))}`);
-      if (streamRefreshTick.value > 0) params.push(`refresh=${streamRefreshTick.value}`);
+      if (refreshTick > 0) params.push(`refresh=${refreshTick}`);
       return `/api/stream/${ep.vid}${params.length ? '?' + params.join('&') : ''}`;
-    });
+    }
+
+    // 当前播放直链 (通过本地边下边解代理)
+    const currentStreamUrl = computed(() => buildStreamUrl(activeEpisodes.value, activeEpisodeIndex.value, streamRefreshTick.value));
 
     const playedPercent = computed(() => {
       if (!duration.value || duration.value <= 0) return 0;
@@ -1845,6 +1849,8 @@ const app = createApp({
     async function checkForUpdate() {
       try {
         const { version, latest } = await queryUpdate();
+        // 测试版（版本号含 test）关闭自动更新检查：避免被正式通道 latest.json「更新」回正式版
+        if (String(version).includes('test')) return;
         if (latest && latest.version && latest.zip && isNewerVersion(latest.version, version)) {
           updateInfo.value = { version: latest.version, zip: latest.zip, notes: latest.notes || '' };
           updateModalVisible.value = true;
@@ -1856,6 +1862,7 @@ const app = createApp({
       notify('正在检查更新…');
       try {
         const { version, latest } = await queryUpdate();
+        if (String(version).includes('test')) { notify('当前为测试版 v' + version + '，已关闭更新检查'); return; }
         if (latest && latest.version && latest.zip && isNewerVersion(latest.version, version)) {
           updateInfo.value = { version: latest.version, zip: latest.zip, notes: latest.notes || '' };
           notify('发现新版本 v' + latest.version + '，点页面上方横幅的「立即更新」即可自动完成');
@@ -2299,6 +2306,1210 @@ const app = createApp({
       }
     }
 
+    // ================= 推荐（竖屏推荐流，1.2.0-test1 测试功能） =================
+    // 交互照红果官方 App 首页：全屏竖滑、滑块即一部剧、自动连播、上下滑换剧。
+    // test5 起按剧种拆两个流（见 FEED_KIND_DEFS）：漫剧推荐 = comic-drama + ai-drama
+    // 两分类交替合并，真人剧推荐 = real-drama 单分类；数据源仍是首页同款
+    // /api/catalog?category=<分类>&page=N（{results, hasMore}），
+    // 详情走 /api/series/:id（与剧场共用 saved_progress / 收藏 / 进度上报接口与数据格式）。
+    // 播放不另起一套：选源用同一个 buildStreamUrl（HEVC 默认直出、按集 hevc=0 兜底、
+    // next_vid(s) 服务端预取），ByteVC2 渐进播放与按集兜底集合 hevcFallbackVids 均与剧场共用。
+    // 播放器实例只保留 前/当前/后 三个滑块的 <video>（模板按 isFeedSlot 挂载），
+    // 窗口外的滑块只剩封面图，滑走的视频暂停、卸载时停掉其 ByteVC2 会话。
+    const feedItems = ref([]);
+    const feedIndex = ref(0);
+    const feedPage = ref(0);
+    const feedHasMore = ref(false);
+    const feedLoading = ref(false);
+    const feedError = ref('');
+    const feedStageEl = ref(null);
+    const feedViewEl = ref(null);
+    const feedVideoEls = new Map(); // series_id -> <video>（仅窗口内滑块）
+    let feedRequest = 0;
+    let feedActivated = false;
+    let feedClickTimer = null;
+
+    // ===== 1.2.0-test5：推荐按剧种拆成两个独立信息流（漫剧优先） =====
+    // 「漫剧推荐」= 精品漫剧(comic-drama) + AI 短剧(ai-drama) 两分类目录池交替合并；
+    // 「真人剧推荐」= 真人短剧(real-drama) 单分类目录池。两流的候选池 / 落点 / 分页各自
+    // 独立（feedPools 按 kind 缓存整池，切流时落点重置到新流第一部并起播）；口味画像与
+    // 已看完 / 追一半集合是同一份本地数据（loadFeedTaste 按当前池重算），排序只在各自池内做。
+    const FEED_KIND_DEFS = {
+      comic: { label: '漫剧推荐', categories: ['comic-drama', 'ai-drama'] },
+      real: { label: '真人剧推荐', categories: ['real-drama'] }
+    };
+    const feedKind = ref('comic'); // 默认流 = 漫剧推荐（导航第一位，启动直达）
+    const feedKindLabel = computed(() => FEED_KIND_DEFS[feedKind.value].label);
+    const feedPools = { comic: null, real: null }; // kind -> { items, page, hasMore }
+
+    // ===== 1.2.0-test4：transform 位移式切换（弃用原生滚动 + scroll-snap） =====
+    // test3 的原生滚动在真机上（真实解码 + 全屏合成）过渡是「跳着走」的、静止时滑块与
+    // 视口对不齐还会露边——本版照抖音 Web 的路子换成位移式：滑块在舞台内绝对定位堆叠，
+    // 位置只由 feedVisualIndex（浮点）决定，静止时恰为 feedIndex（整数、与舞台严丝合缝），
+    // 切换时由 rAF 以 easeOutCubic 在相邻整数间插值，每帧只改 transform（合成层动画，
+    // 不触发重排、不经滚动容器、没有滚动条）。feedIndex 只在动画落点才变更
+    // （finishFeedTransition → setFeedIndex），挂载/激活口径与 test3 落点口径一致。
+    const feedVisualIndex = ref(0); // 浮点视觉位置：静止时 == feedIndex，动画期间在整数间插值
+    const feedTargetIndex = ref(0); // 动画目的地（静止时 == feedIndex）
+    const feedAnimating = ref(false);
+    let feedAnimRaf = 0;
+    let feedAnimToken = 0;
+    let feedWheelAccum = 0;
+    let feedWheelDecayTimer = null;
+    const FEED_ANIM_MS = 320; // 单步切换动画时长
+    const FEED_WHEEL_THRESHOLD = 50; // 滚轮累积过此阈值（px 量级）才触发一次切换
+
+    // ===== 1.2.0-test3：暂停修复 / 暂停闪现图标 / 虚化背景小图 =====
+    // 暂停失效根因（探针实测）：暂停触发的重渲染让模板内联 ref 函数换了身份，Vue 随即
+    // 重入 ref 回调，registerFeedVideo 见「当前剧 + 已暂停」又 play() 把暂停撤销。
+    // 修法：ref 回调按 item 用 WeakMap 缓存成稳定函数（身份不变，Vue 不再重入），
+    // 且 registerFeedVideo 对同一元素的重复注册直接 no-op（双保险）。
+    const feedVideoRefCache = new WeakMap();
+    function feedVideoRefFor(item) {
+      if (!item) return () => {};
+      let fn = feedVideoRefCache.get(item);
+      if (!fn) {
+        fn = (el) => registerFeedVideo(item, el);
+        feedVideoRefCache.set(item, fn);
+      }
+      return fn;
+    }
+
+    // 暂停/继续切换时画面中央闪现的 ⏸/▶ 图标（key 自增以便连按时重启动画）
+    const feedFlash = ref({ icon: '', key: 0 });
+    let feedFlashTimer = null;
+    function flashFeedIcon(icon) {
+      feedFlash.value = { icon, key: feedFlash.value.key + 1 };
+      if (feedFlashTimer) clearTimeout(feedFlashTimer);
+      feedFlashTimer = setTimeout(() => {
+        feedFlashTimer = null;
+        feedFlash.value = { icon: '', key: feedFlash.value.key };
+      }, 580);
+    }
+
+    // 虚化背景改走 CDN 小图：封面 URL 自带 ~tplv-shrink:640:0 模板，改成 48 宽后
+    // 只有约 2KB，拉伸铺满天然是糊的——彻底去掉每帧重算的全幅 blur(30px) 滤镜（卡顿主因）。
+    // 小图加载失败（bgTinyFailed）或 URL 无模板参数时回退原图（无滤镜，略锐但不黑屏）。
+    function feedTinyCoverUrl(cover) {
+      if (!cover) return '';
+      return /~tplv-shrink:\d+:\d+/.test(cover) ? cover.replace(/~tplv-shrink:\d+:\d+/, '~tplv-shrink:48:0') : '';
+    }
+    function feedBgSrc(item) {
+      if (!item) return '';
+      // test6：帧背景已回退（捕获返黑/采样异常）→ 背景改用原图封面全量展示：
+      // 48px 小图 + opacity 压暗正是 test5 里「偏暗封面看着仍像黑带」的来源，
+      // 回退态另有 .is-fallback 提亮兜底（见 app.css）
+      if (item.frameBgFailed) return item.cover;
+      if (!item.bgTinyFailed) {
+        const tiny = feedTinyCoverUrl(item.cover);
+        if (tiny) return tiny;
+      }
+      return item.cover;
+    }
+    function onFeedBgError(item, event) {
+      if (item && !item.bgTinyFailed && feedTinyCoverUrl(item.cover)) {
+        item.bgTinyFailed = true; // 小图挂了：回退原图，不落占位图（背景不能空）
+        return;
+      }
+      onImageError(event);
+    }
+
+    // ===== 1.2.0-test7 退役说明：帧背景整套（采样/黑帧检测/虚化背景/诊断行）在 feed 内停用 =====
+    // Rui 最终口径：横屏 cover 铺满没有留白可填；竖屏恢复 test1 的纯色深底、明确不要
+    // 填充。本节以下函数（drawFeedFrameBg / resetFeedFrameBg / feedBgSrc / 采样节拍 /
+    // 诊断文案）保留代码与单测，但模板不再渲染背景层、采样器不再启动，线上不启用。
+    //
+    // ===== 1.2.0-test5：环境光背景改用当前视频帧本身（治横屏剧上下纯黑带） =====
+    // test3/test4 的封面小图虚化有个死角：横屏剧按宽贴合后，舞台上下两条带里透出的
+    // 封面背景本身偏暗、个别剧封面回退占位图更是近黑，等于没铺——Rui 红箭头指的就是
+    // 这两条纯黑带。改法照抖音 / YouTube 环境光：当前滑块的 <video> 以小画布（96×54）
+    // 低帧率采样绘满整个舞台当背景，放大天然糊化、颜色永远跟正在播的画面走，结构上
+    // 不可能再出现黑带（竖屏剧两侧填充同理换成帧背景）。封面虚化保留为首帧出来前的
+    // 占位，帧背景就绪（frameBgReady）后淡入接替；某条流画不到 canvas（源限制等）
+    // 置 frameBgFailed 回退封面虚化并记一笔日志，不静默黑着。
+    const feedCanvasEls = new Map(); // series_id -> <canvas>（仅窗口内滑块）
+    const feedCanvasRefCache = new WeakMap();
+    function feedCanvasRefFor(item) {
+      if (!item) return () => {};
+      let fn = feedCanvasRefCache.get(item);
+      if (!fn) {
+        fn = (el) => registerFeedCanvas(item, el);
+        feedCanvasRefCache.set(item, fn);
+      }
+      return fn;
+    }
+    function registerFeedCanvas(item, el) {
+      if (!item) return;
+      if (el) feedCanvasEls.set(item.series_id, el);
+      else feedCanvasEls.delete(item.series_id);
+    }
+    function feedCanvasEl(item) {
+      return item ? feedCanvasEls.get(item.series_id) || null : null;
+    }
+
+    // 单步采样：把 item 的 video 当前帧绘满它的小画布。成功置 frameBgReady（模板据此
+    // 淡入帧背景层）；抛错（跨源限制等）置 frameBgFailed 并记日志，该剧自此回退封面虚化。
+    //
+    // test6 像素自检（test5 的盲区）：drawImage 对「捕获返黑」的帧不抛错——某些 Windows
+    // 环境下硬解帧（HEVC/MediaFoundation、overlay 合成）的 canvas 捕获就是纯黑，test5
+    // 只认抛错、把黑画布当成功置 ready，黑画布（在封面层之上）反过来把上下带盖成纯黑，
+    // 与 Rui 真机「画面在播、上下带纯黑」逐字吻合（诊断 harness 路径 D 已复现）。
+    // 本版口径：每次绘制后回读 96×54 像素自检——
+    //   - 回读被拒（画布受限）→ frameBgVerifyOff：画布照常显示，只关自检，不误杀；
+    //   - 连续 FEED_BG_BLACK_STREAK 次采样近纯黑、且视频时间确在前进 → 判定捕获返黑，
+    //     置 frameBgFailed（原因「黑帧」）、frameBgReady 复位，回退提亮封面；
+    //   - 片头淡入/暗场只要中间有一帧不黑就清零计数，正常内容不会误触。
+    const FEED_BG_BLACK_STREAK = 30; // ≈2.7s @90ms，淡入/转场黑场到不了这个长度
+    function drawFeedFrameBg(item) {
+      if (!item || item.frameBgFailed) return false;
+      const video = feedVideoEl(item);
+      const canvas = feedCanvasEl(item);
+      if (!video || !canvas) return false;
+      if (video.readyState < 2 || !(video.videoWidth > 0) || !(video.videoHeight > 0)) return false;
+      let ctx;
+      try {
+        ctx = canvas.getContext('2d');
+        if (!ctx) return false;
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      } catch (err) {
+        item.frameBgFailed = true;
+        item.frameBgFailReason = '采样异常';
+        reportClientLog('WARN', `推荐帧背景采样失败，回退封面虚化: 《${item.series_title}》 ${err?.message || err}`);
+        return false;
+      }
+      if (!item.frameBgReady) item.frameBgReady = true;
+      item.frameBgSamples = (item.frameBgSamples || 0) + 1;
+      if (!item.frameBgVerifyOff && typeof ctx.getImageData === 'function') {
+        let stats = null;
+        try {
+          const d = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+          let sum = 0, dark = 0, n = 0;
+          for (let i = 0; i < d.length; i += 4) {
+            sum += (d[i] + d[i + 1] + d[i + 2]) / 3;
+            if (d[i] < 12 && d[i + 1] < 12 && d[i + 2] < 12) dark++;
+            n++;
+          }
+          if (n > 0) stats = { mean: sum / n, darkRatio: dark / n };
+        } catch (_) {
+          item.frameBgVerifyOff = true; // 画布受限：背景照常显示，只是不再像素自检
+        }
+        if (stats) {
+          item.frameBgMean = Math.round(stats.mean);
+          const nowT = video.currentTime || 0;
+          if (stats.mean < 6 && stats.darkRatio >= 0.97) {
+            if (!item.frameBgBlackStreak) item.frameBgBlackSince = nowT;
+            item.frameBgBlackStreak = (item.frameBgBlackStreak || 0) + 1;
+            if (item.frameBgBlackStreak >= FEED_BG_BLACK_STREAK && nowT - (item.frameBgBlackSince || 0) >= 1.5) {
+              item.frameBgFailed = true;
+              item.frameBgFailReason = '黑帧';
+              item.frameBgReady = false;
+              reportClientLog('WARN', `推荐帧背景捕获持续返黑（视频在播但采样帧为纯黑），回退封面虚化: 《${item.series_title}》`);
+              return false;
+            }
+          } else {
+            item.frameBgBlackStreak = 0;
+          }
+        }
+      }
+      return true;
+    }
+
+    // 流来源变化（重建流/切集/按集兜底/渐进回退）后帧背景状态清零重采：
+    // 捕获特性跟流走（HEVC 直出返黑不代表 hevc=0 转码流也返黑），不许一次失败毒死后续
+    function resetFeedFrameBg(item) {
+      if (!item) return;
+      item.frameBgReady = false;
+      item.frameBgFailed = false;
+      item.frameBgFailReason = '';
+      item.frameBgSamples = 0;
+      item.frameBgMean = null;
+      item.frameBgBlackStreak = 0;
+      item.frameBgBlackSince = 0;
+      item.frameBgVerifyOff = false;
+    }
+
+    // test6：视频元素缩到「画面本身」的矩形（按 videoWidth/Height 在滑块内 contain 居中），
+    // 不再铺满整个滑块。元素铺满时，留白带是元素内部的 letterbox——在 Windows 硬件
+    // overlay（MPO）合成下这块区域会被涂成不透明黑，把下面的帧背景/封面背景整条盖住
+    // （VM 软件合成下 letterbox 透明，test5 的合成采样才没量出来）。元素只占画面矩形后，
+    // 带子在物理上就不属于视频元素了，任何合成路径都盖不住背景层。
+    //
+    // test7 分流（Rui 拍板）：横屏（vw > vh）改走 cover 矩形——元素盒按 max 比例放大到
+    // 全覆盖舞台、居中，溢出由滑块 overflow:hidden 裁掉，上下带从根上不存在（舞台约
+    // 1.88:1 对 16:9 只裁左右约 5%，字幕居中不受影响）；竖屏/方形（vw <= vh）维持
+    // test6 的 contain 矩形居中，两侧就是舞台本身的纯色深底——test7 起竖屏不再做任何
+    // 填充（封面虚化/帧背景采样均已退役，见下方采样器退役说明）。方向落到
+    // item.feedLayout（'cover' / 'contain'），模板据此给封面占位层切 cover 样式。
+    function clearFeedVideoBox(video) {
+      if (!video || !video.style) return;
+      for (const p of ['left', 'top', 'width', 'height', 'right', 'bottom']) video.style.removeProperty(p);
+    }
+    function layoutFeedVideo(item) {
+      const video = feedVideoEl(item);
+      if (!video || !video.style) return;
+      const slide = video.parentElement;
+      const vw = video.videoWidth || 0, vh = video.videoHeight || 0;
+      const sw = slide ? slide.clientWidth : 0, sh = slide ? slide.clientHeight : 0;
+      if (!(vw > 0) || !(vh > 0) || !(sw > 0) || !(sh > 0)) { clearFeedVideoBox(video); if (item) item.feedLayout = ''; return; }
+      const cover = vw > vh;
+      const scale = cover ? Math.max(sw / vw, sh / vh) : Math.min(sw / vw, sh / vh);
+      const w = Math.round(vw * scale), h = Math.round(vh * scale);
+      video.style.left = Math.round((sw - w) / 2) + 'px';
+      video.style.top = Math.round((sh - h) / 2) + 'px';
+      video.style.width = w + 'px';
+      video.style.height = h + 'px';
+      video.style.right = 'auto';
+      video.style.bottom = 'auto';
+      if (item) item.feedLayout = cover ? 'cover' : 'contain';
+    }
+
+    // test6 帧背景诊断（仅 test 版显示，见模板 .feed-diag）：当前滑块帧背景的真实状态——
+    // 采样中（帧数/均值）/ 已回退封面（原因）/ 等待首帧，Rui 截图即可判读，不再来回猜
+    const feedDiagVisible = computed(() => String(appVersion.value || '').includes('test'));
+    const feedDiagText = computed(() => {
+      const item = currentFeedItem.value;
+      if (!item) return '';
+      if (item.frameBgFailed) return `帧背景 已回退封面 · ${item.frameBgFailReason || '采样失败'}`;
+      if ((item.frameBgSamples || 0) > 0) {
+        return `帧背景 采样中 · ${item.frameBgSamples}帧` + (item.frameBgMean != null ? ` · 均值${item.frameBgMean}` : '');
+      }
+      return '帧背景 等待首帧';
+    });
+
+    // 采样节拍：约 11fps（90ms），只采当前滑块、且只在真播放时采（暂停 / 结束 / 离开
+    // 推荐自动停采）；暂停时最后一帧留在画布上，背景不会闪没。成本红线：96×54 的
+    // drawImage、无像素回读，不吃 test4 的帧预算（冒烟帧数据对照为据）。
+    const FEED_BG_SAMPLE_MS = 90;
+    let feedBgTimer = null;
+    function tickFeedFrameBg() {
+      if (viewMode.value !== 'feed') return;
+      const item = currentFeedItem.value;
+      if (!item) return;
+      const video = feedVideoEl(item);
+      if (!video || video.paused || video.ended) return;
+      drawFeedFrameBg(item);
+    }
+    function startFeedBgSampler() {
+      if (feedBgTimer || typeof setInterval !== 'function') return;
+      feedBgTimer = setInterval(tickFeedFrameBg, FEED_BG_SAMPLE_MS);
+      if (feedBgTimer && typeof feedBgTimer.unref === 'function') feedBgTimer.unref();
+    }
+    function stopFeedBgSampler() {
+      if (feedBgTimer) { clearInterval(feedBgTimer); feedBgTimer = null; }
+    }
+
+    // test6：窗口尺寸变化（缩放/全屏）后所有滑块的视频元素按新舞台尺寸重排画面矩形
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('resize', () => {
+        if (viewMode.value !== 'feed') return;
+        for (const item of feedItems.value) layoutFeedVideo(item);
+      });
+    }
+
+    // ===== 推荐流本地个性化（1.2.0-test2）：只用本机现成数据，不依赖任何上游推荐接口 =====
+    // 口味画像 = 观影历史（权重 1）+ 收藏（权重 3）的题材/标签频次（标签来自目录结果与详情）；
+    // 已看完的剧剔除出流、追一半的剧加权置顶（进流后本就按 saved_progress 续播）；
+    // 历史+收藏不足 FEED_COLD_MIN 条视为冷启动：保持热门榜原始顺序、不过滤不重排。
+    const FEED_INIT_PAGES = 3;   // 首屏预拉页数：先把候选池做大，再在池上重排
+    const FEED_INIT_POOL = 30;   // 首屏候选池目标（达到即停，不必拉满 FEED_INIT_PAGES 页）
+    const FEED_MIN_POOL = 5;     // 剔除看完后池子低于此数时，按目录原序回补看完的剧至此数
+    const FEED_COLD_MIN = 3;     // 冷启动阈值（历史+收藏条数）
+    const FEED_SILENT_RETRIES = 2; // 终局失败先静默重建流重试的次数（偶发失败在这一层救回，不出错误卡）
+    const feedTaste = {
+      ready: false,
+      cold: true,
+      profile: new Map(),      // tag -> 权重
+      finishedIds: new Set(),  // 已看完（String(series_id)）
+      inProgressIds: new Set() // 追一半（String(series_id)）
+    };
+
+    function makeFeedItem(drama) {
+      return {
+        series_id: drama.series_id,
+        series_title: drama.series_title || '',
+        cover: drama.cover || '',
+        description: drama.description || '',
+        tags: Array.isArray(drama.tags) ? drama.tags : [],
+        episode_count: drama.episode_count || 0,
+        detail: null,
+        episodes: [],
+        epIndex: 0,
+        feedLayout: '', // test7：layoutFeedVideo 按当前集画面方向落值 'cover'（横屏铺满）/ 'contain'（竖屏居中）；未布局前为空串
+        bgTinyFailed: false,
+        frameBgReady: false,
+        frameBgFailed: false,
+        frameBgFailReason: '',
+        frameBgSamples: 0,
+        frameBgMean: null,
+        frameBgBlackStreak: 0,
+        frameBgBlackSince: 0,
+        frameBgVerifyOff: false,
+        intro: '',
+        fav: false,
+        error: '',
+        needsTap: false,
+        playing: false,
+        frameShown: false,
+        reloading: false,
+        retryToken: 0,
+        detailFinished: false,
+        feedScore: 0,
+        switchedAt: 0,
+        t: 0,
+        d: 0,
+        refreshTick: 0,
+        retryCount: 0,
+        resumeSec: 0,
+        detailLoading: false,
+        bvcSession: null,
+        bvcFallback: null,
+        bvcFallbackActive: false,
+        fallbackTriggered: false
+      };
+    }
+
+    const currentFeedItem = computed(() => feedItems.value[feedIndex.value] || null);
+
+    function isFeedSlot(i) {
+      // test3 落点挂载口径（test4 沿用）：滑块与 <video> 只渲染在「落点」窗口（feedIndex ±1），
+      // 切换动画过程中不挂载新视频、不起新解码——动画开始时滑入方向的预热只拉详情数据
+      // （preheatFeedItem），落点（setFeedIndex → activateFeedItem）后才挂载起播，
+      // 避免动画中途多路全屏视频抢合成/解码。动画目的地恒为落点 ±1，必在窗口内。
+      return Math.abs(i - feedIndex.value) <= 1;
+    }
+
+    // 滑块定位：绝对定位 + translate3d 位移。百分比相对滑块自身高度，而滑块高度 == 舞台
+    // 高度，所以 (i - feedVisualIndex) * 100% 恰好是「第 i 个滑块相对当前视觉位置的偏移」；
+    // 静止时当前滑块偏移 0、与舞台逐像素重合，不存在旧滚动机制的露边/接缝。
+    function feedSlideStyle(i) {
+      return { transform: `translate3d(0, ${(i - feedVisualIndex.value) * 100}%, 0)` };
+    }
+
+    function feedStreamUrl(item) {
+      if (!item || !item.detail || !item.episodes.length) return '';
+      void hevcFallbackTick.value; // 按集兜底集合变化时重算 URL（hevc=0）
+      return buildStreamUrl(item.episodes, item.epIndex, item.refreshTick);
+    }
+
+    function feedVideoEl(item) {
+      return item ? feedVideoEls.get(item.series_id) || null : null;
+    }
+
+    async function feedCatalogCategoryPage(category, page) {
+      const res = await fetch(`/api/catalog?category=${category}&page=${page}`);
+      if (!res.ok) throw new Error(`加载失败 (${res.status})`);
+      const data = await res.json();
+      if (data.error || data.success === false) throw new Error(data.error || '加载失败');
+      return data;
+    }
+
+    // 当前流的一页候选：真人流直接取 real-drama 分页；漫剧流把精品漫剧与 AI 短剧
+    // 同页号的结果逐条交替合并（a0,b0,a1,b1,…），两类谁也不会把另一类挤没；
+    // 合并时按 series_id 去重（一部剧可能同时挂在两个分类里）。
+    // 漫剧流中单个分类失败时降级为只用另一个分类，两边都失败才抛错（首屏才会落错误态）。
+    async function feedCatalogPage(page) {
+      const categories = FEED_KIND_DEFS[feedKind.value].categories;
+      if (categories.length === 1) return feedCatalogCategoryPage(categories[0], page);
+      const settled = await Promise.all(categories.map(c =>
+        feedCatalogCategoryPage(c, page).then(data => ({ data })).catch(err => ({ err }))));
+      const okPages = settled.filter(s => s.data).map(s => s.data);
+      if (okPages.length === 0) throw settled[0].err || new Error('加载失败');
+      const results = [];
+      const seen = new Set();
+      const lists = okPages.map(d => d.results || []);
+      for (let i = 0; ; i++) {
+        let any = false;
+        for (const list of lists) {
+          if (i < list.length) {
+            any = true;
+            const d = list[i];
+            if (d && d.series_id && !seen.has(d.series_id)) { seen.add(d.series_id); results.push(d); }
+          }
+        }
+        if (!any) break;
+      }
+      return { results, hasMore: okPages.some(d => !!d.hasMore) };
+    }
+
+    // 历史条目是否已看完：总集数来自收藏条目/目录结果的 episode_count；
+    // watched_indexes 覆盖全部集数，或最后一集已看到接近片尾，都算看完
+    function feedEntryFinished(entry, total) {
+      const t = Number(total) || 0;
+      if (!entry || t <= 0) return false;
+      const watched = Array.isArray(entry.watched_indexes) ? entry.watched_indexes : [];
+      if (watched.length >= t) return true;
+      const ep = Number(entry.episode_index) || 0;
+      const pos = Number(entry.position_sec) || 0;
+      const dur = Number(entry.duration_sec) || 0;
+      return ep >= t && dur > 0 && pos >= dur - 10;
+    }
+
+    function feedTagScore(item) {
+      let score = 0;
+      for (const tag of item.tags || []) score += feedTaste.profile.get(tag) || 0;
+      return score;
+    }
+
+    function scoreFeedItem(item) {
+      return (feedTaste.inProgressIds.has(String(item.series_id)) ? 10000 : 0) + feedTagScore(item);
+    }
+
+    // 候选池打分重排：看完的剔除（池子不足 FEED_MIN_POOL 时按原序回补到该数）、
+    // 追一半的置顶、其余按标签重合度降序（Array#sort 稳定，同分保持目录原序）；冷启动原样返回
+    function rankFeedCandidates(items) {
+      if (!feedTaste.ready || feedTaste.cold) return items;
+      const kept = [];
+      const finished = [];
+      for (const item of items) {
+        (feedTaste.finishedIds.has(String(item.series_id)) ? finished : kept).push(item);
+      }
+      for (const item of kept) item.feedScore = scoreFeedItem(item);
+      const pool = kept.sort((a, b) => b.feedScore - a.feedScore);
+      if (pool.length < FEED_MIN_POOL) pool.push(...finished.slice(0, FEED_MIN_POOL - pool.length));
+      return pool;
+    }
+
+    // 分页续取的并入：只处理新批次（剔除看完 + 打分 + 批内排序后接到尾部），
+    // 已经在流里的滑块（尤其当前及之前的）一个都不重排
+    function mergeFeedCandidates(fresh) {
+      if (!feedTaste.ready || feedTaste.cold) return fresh;
+      const kept = fresh.filter(item => !feedTaste.finishedIds.has(String(item.series_id)));
+      for (const item of kept) item.feedScore = scoreFeedItem(item);
+      return kept.sort((a, b) => b.feedScore - a.feedScore);
+    }
+
+    // 构建口味画像：历史（权重 1）+ 收藏（权重 3）的标签频次。
+    // 标签来源：候选池目录结果自带的 tags；不在池里的收藏并发补拉详情 tags（上限 5 部，失败忽略）。
+    // 总集数（判定看完）来自收藏条目或目录结果的 episode_count，拿不到就不判看完（宁可放过不误杀），
+    // 详情加载后还有 isFeedDetailFinished 用分集全覆盖做兜底剔除。
+    async function loadFeedTaste(poolDramas) {
+      let history = [];
+      let favorites = [];
+      try {
+        const [h, f] = await Promise.all([
+          fetch('/api/history').then(r => r.json()).catch(() => []),
+          fetch('/api/favorites').then(r => r.json()).catch(() => [])
+        ]);
+        history = Array.isArray(h) ? h : [];
+        favorites = Array.isArray(f) ? f : [];
+      } catch (_) {}
+      const poolById = new Map((poolDramas || []).map(d => [String(d.series_id), d]));
+      const favById = new Map(favorites.map(f => [String(f.series_id), f]));
+      const favDetailTags = new Map(await Promise.all(favorites
+        .filter(f => !poolById.has(String(f.series_id)))
+        .slice(0, 5)
+        .map(f => fetch(`/api/series/${encodeURIComponent(f.series_id)}`)
+          .then(r => r.json())
+          .then(d => [String(f.series_id), Array.isArray(d?.tags) ? d.tags : []])
+          .catch(() => [String(f.series_id), []]))));
+      const profile = new Map();
+      const addTags = (tags, weight) => {
+        for (const tag of tags || []) profile.set(tag, (profile.get(tag) || 0) + weight);
+      };
+      const finishedIds = new Set();
+      const inProgressIds = new Set();
+      for (const entry of history) {
+        const sid = String(entry.series_id);
+        const poolItem = poolById.get(sid);
+        const total = Number(favById.get(sid)?.episode_count) || Number(poolItem?.episode_count) || 0;
+        if (feedEntryFinished(entry, total)) finishedIds.add(sid);
+        else if ((entry.watched_indexes || []).length > 0 || (Number(entry.episode_index) || 0) > 1 || (Number(entry.position_sec) || 0) > 0) inProgressIds.add(sid);
+        addTags(poolItem?.tags, 1);
+      }
+      for (const fav of favorites) {
+        const sid = String(fav.series_id);
+        addTags(poolById.get(sid)?.tags || favDetailTags.get(sid), 3);
+      }
+      feedTaste.profile = profile;
+      feedTaste.finishedIds = finishedIds;
+      feedTaste.inProgressIds = inProgressIds;
+      feedTaste.cold = (history.length + favorites.length) < FEED_COLD_MIN;
+      feedTaste.ready = true;
+      if (!feedTaste.cold) {
+        reportClientLog('INFO', `推荐流个性化就绪: 画像标签 ${profile.size} 个、追一半 ${inProgressIds.size} 部、已看完 ${finishedIds.size} 部`);
+      }
+    }
+
+    // 详情口径的看完判定：saved_progress 的 watched_indexes 覆盖全部分集
+    function isFeedDetailFinished(detail) {
+      if (!detail || !detail.saved_progress || !Array.isArray(detail.episodes) || detail.episodes.length === 0) return false;
+      const watched = new Set((detail.saved_progress.watched_indexes || []).filter(i => Number.isInteger(i) && i > 0));
+      if (Number.isInteger(detail.saved_progress.episode_index)) watched.add(detail.saved_progress.episode_index);
+      return detail.episodes.every(ep => watched.has(ep.vid_index));
+    }
+
+    // 首屏初始化：先预拉多页把候选池做大，构建口味画像后在池上重排
+    async function initFeed() {
+      if (feedLoading.value) return;
+      feedLoading.value = true;
+      const request = ++feedRequest;
+      try {
+        const pool = [];
+        const seen = new Set();
+        let page = 0;
+        let hasMore = true;
+        while (page < FEED_INIT_PAGES && hasMore && pool.length < FEED_INIT_POOL) {
+          page++;
+          let data;
+          try {
+            data = await feedCatalogPage(page);
+          } catch (err) {
+            if (pool.length === 0) throw err; // 第一页就失败才算首屏失败；后续页失败保留已拉到的池子，分页会重试
+            break;
+          }
+          if (request !== feedRequest) return;
+          for (const d of data.results || []) {
+            if (d && d.series_id && !seen.has(d.series_id)) { seen.add(d.series_id); pool.push(d); }
+          }
+          hasMore = !!data.hasMore;
+          feedPage.value = page;
+        }
+        feedHasMore.value = hasMore;
+        await loadFeedTaste(pool);
+        if (request !== feedRequest) return;
+        feedItems.value = rankFeedCandidates(pool.map(makeFeedItem));
+        feedError.value = '';
+      } catch (err) {
+        if (request !== feedRequest) return;
+        console.error('推荐流加载失败:', err);
+        if (feedItems.value.length === 0) feedError.value = err.message || '推荐流加载失败，请重试';
+      } finally {
+        if (request === feedRequest) feedLoading.value = false;
+      }
+    }
+
+    // 分页续取（滑到靠近末尾时由 activateFeedItem 触发）
+    async function loadFeedPage(page) {
+      if (feedLoading.value) return;
+      feedLoading.value = true;
+      const request = ++feedRequest;
+      try {
+        const data = await feedCatalogPage(page);
+        if (request !== feedRequest) return;
+        const seen = new Set(feedItems.value.map(i => i.series_id));
+        const fresh = [];
+        for (const d of data.results || []) {
+          if (d && d.series_id && !seen.has(d.series_id)) { seen.add(d.series_id); fresh.push(makeFeedItem(d)); }
+        }
+        feedItems.value = [...feedItems.value, ...mergeFeedCandidates(fresh)];
+        feedPage.value = page;
+        feedHasMore.value = !!data.hasMore;
+        feedError.value = '';
+      } catch (err) {
+        if (request !== feedRequest) return;
+        console.error('推荐流加载失败:', err);
+        if (feedItems.value.length === 0) feedError.value = err.message || '推荐流加载失败，请重试';
+      } finally {
+        if (request === feedRequest) feedLoading.value = false;
+      }
+    }
+
+    async function ensureFeedDetail(item) {
+      if (!item || item.detail || item.detailLoading) return item?.detail || null;
+      item.detailLoading = true;
+      try {
+        const detail = await fetch(`/api/series/${encodeURIComponent(item.series_id)}`).then(r => r.json());
+        if (!detail || !Array.isArray(detail.episodes) || detail.episodes.length === 0) {
+          throw new Error(detail?.error || '获取该短剧分集失败');
+        }
+        item.detail = detail;
+        item.episodes = detail.episodes;
+        item.intro = detail.intro || item.description || '';
+        item.fav = !!detail.is_favorite;
+        const watched = detail.saved_progress?.watched_indexes || [detail.saved_progress?.episode_index];
+        watchedMap.value.set(detail.series_id, new Set(watched.filter(index => Number.isInteger(index) && index > 0)));
+        // 有观看记录就从上次的集数续播（与剧场 openTheater 的恢复口径一致），否则第 1 集
+        let target = detail.episodes[0].vid_index;
+        let resume = 0;
+        if (detail.saved_progress) {
+          const savedEp = Number(detail.saved_progress.episode_index) || 0;
+          if (detail.episodes.some(ep => ep.vid_index === savedEp)) {
+            target = savedEp;
+            resume = Number(detail.saved_progress.position_sec) || 0;
+          }
+        }
+        item.epIndex = target;
+        item.resumeSec = resume;
+        item.detailFinished = isFeedDetailFinished(detail);
+        return detail;
+      } catch (err) {
+        console.error('推荐详情加载失败:', err);
+        item.error = '本剧加载失败，下滑可跳过';
+        return null;
+      } finally {
+        item.detailLoading = false;
+      }
+    }
+
+    // 进度上报与剧场 saveProgressNow 同一接口、同一字段（数据格式不变，正式版可继续读）
+    function saveFeedProgress(item) {
+      if (!item || !item.detail) return;
+      const video = feedVideoEl(item);
+      const ep = item.episodes.find(e => e.vid_index === item.epIndex);
+      fetch('/api/progress', {
+        keepalive: true,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          series_id: item.series_id,
+          series_title: item.series_title,
+          cover: item.cover,
+          episode_index: item.epIndex,
+          vid: ep?.vid || '',
+          position_sec: video ? (video.currentTime || 0) : item.t || 0,
+          duration_sec: video ? (video.duration || 0) : item.d || 0,
+          watched_indexes: [...(watchedMap.value.get(item.series_id) || [])]
+        })
+      }).catch(() => {});
+    }
+
+    async function activateFeedItem(index) {
+      const item = feedItems.value[index];
+      if (!item) return;
+      // 相邻滑块一律暂停（只留当前在播）；窗口外滑块的 <video> 已被模板卸载
+      for (const [sid, el] of feedVideoEls) {
+        if (sid !== item.series_id) { try { el.pause(); } catch (_) {} }
+      }
+      await ensureFeedDetail(item);
+      // 详情坐实已看完（历史里总集数不全、首屏没判出来）→ 直接剔除本滑块，顶上下一部接着播；
+      // 只剩这一部时不剔除（回补口径：池子不能空）
+      if (item.detailFinished && feedTaste.ready && !feedTaste.cold && feedItems.value.length > 1) {
+        feedItems.value = feedItems.value.filter(x => x !== item);
+        reportClientLog('INFO', `推荐流剔除已看完: 《${item.series_title}》`);
+        const nextIndex = Math.min(index, feedItems.value.length - 1);
+        feedIndex.value = nextIndex;
+        // 位移式无滚动容器：视觉位置直接瞬时对齐到顶上来的滑块
+        feedVisualIndex.value = nextIndex;
+        feedTargetIndex.value = nextIndex;
+        await activateFeedItem(nextIndex);
+        return;
+      }
+      // 预加载下一部：先把详情拉到（选源 URL 就绪），其滑块 <video preload="auto"> 会自行预取流；
+      // 下一部若已看完，再往后多预热一部，保证剔除后顶上来的那部详情已就绪
+      const next = feedItems.value[index + 1];
+      if (next) {
+        ensureFeedDetail(next).then(() => {
+          if (next.detailFinished && feedTaste.ready && !feedTaste.cold) {
+            const afterNext = feedItems.value[index + 2];
+            if (afterNext) ensureFeedDetail(afterNext);
+          }
+        });
+      }
+      // 靠近末尾时分页续取（与首页同一接口的下一页）
+      if (feedHasMore.value && !feedLoading.value && index >= feedItems.value.length - 3) {
+        loadFeedPage(feedPage.value + 1);
+      }
+      await nextTick();
+      const video = feedVideoEl(item);
+      if (video && item.detail) {
+        video.muted = isMuted.value;
+        video.volume = Number(volume.value);
+        video.play().then(() => { item.needsTap = false; }).catch(err => {
+          // 自动播放被策略拦截时不静音凑合：叠加层提示点一下画面出声播放
+          console.log('推荐自动播放需要用户交互唤醒:', err?.message || err);
+          item.needsTap = true;
+        });
+      }
+    }
+
+    function setFeedIndex(index) {
+      if (feedItems.value.length === 0) return;
+      const clamped = Math.max(0, Math.min(index, feedItems.value.length - 1));
+      const prevItem = currentFeedItem.value;
+      if (feedActivated && clamped === feedIndex.value) return;
+      if (prevItem && feedItems.value[clamped] && prevItem.series_id !== feedItems.value[clamped].series_id) {
+        saveFeedProgress(prevItem);
+      }
+      feedIndex.value = clamped;
+      feedTargetIndex.value = clamped; // 落点即目的地（动画状态机与直接落点两条路径在此汇合）
+      feedActivated = true;
+      const cur = feedItems.value[clamped];
+      if (cur) cur.switchedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      activateFeedItem(clamped);
+    }
+
+    // 预热：切换动画开始时先把目标（及再下一部）的详情拉好（选源 URL 就绪）；其 <video>
+    // 在落点挂载后 preload="auto" 会立即发起流请求预缓冲（直出流即服务端的流会话）。
+    // 这里只做数据拉取，不碰播放/暂停/会话停启等重活——那些仍留在落点后的 activateFeedItem 里。
+    function preheatFeedItem(index) {
+      const item = feedItems.value[index];
+      if (item) ensureFeedDetail(item);
+      const next = feedItems.value[index + 1];
+      if (next) ensureFeedDetail(next);
+    }
+
+    function feedNow() {
+      return typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now();
+    }
+
+    function cancelFeedAnimation() {
+      feedAnimToken++;
+      if (feedAnimRaf && typeof cancelAnimationFrame === 'function') { try { cancelAnimationFrame(feedAnimRaf); } catch (_) {} }
+      feedAnimRaf = 0;
+      feedAnimating.value = false;
+    }
+
+    // 切换状态机入口：滚轮、↑↓/PageUp/PageDown、连播自动下一部都经这里。
+    // 相邻单步 → 走位移动画；多步跳变（或无 rAF 的环境）→ 瞬时落点，不排队、不叠加。
+    function feedGoTo(index) {
+      if (feedItems.value.length === 0) return;
+      const clamped = Math.max(0, Math.min(index, feedItems.value.length - 1));
+      // 动画进行中又来新指令：先把当前动画瞬时落点，再按新目标重新判定
+      if (feedAnimating.value) finishFeedTransition(feedTargetIndex.value);
+      if (clamped === feedIndex.value) { feedVisualIndex.value = feedIndex.value; return; }
+      if (Math.abs(clamped - feedIndex.value) !== 1 || typeof requestAnimationFrame !== 'function') {
+        feedVisualIndex.value = clamped;
+        setFeedIndex(clamped);
+        return;
+      }
+      startFeedTransition(clamped);
+    }
+
+    // 单步位移动画：rAF 驱动 feedVisualIndex 从当前整数 easeOutCubic 插值到目标整数，
+    // 每帧只改滑块的 transform（合成层），动画期间不变更 feedIndex、不挂载新 <video>。
+    function startFeedTransition(target) {
+      const from = feedIndex.value;
+      feedTargetIndex.value = target;
+      feedAnimating.value = true;
+      // 动画开始即预热目标与再下一部（只拉详情数据；挂载/起播仍在落点激活时）
+      preheatFeedItem(target);
+      const token = ++feedAnimToken;
+      const startAt = feedNow();
+      const step = (ts) => {
+        if (token !== feedAnimToken) return;
+        const now = typeof ts === 'number' ? ts : feedNow();
+        let p = (now - startAt) / FEED_ANIM_MS;
+        if (p >= 1) { finishFeedTransition(target); return; }
+        if (p < 0) p = 0;
+        const eased = 1 - Math.pow(1 - p, 3); // easeOutCubic：起步快、落点稳
+        feedVisualIndex.value = from + (target - from) * eased;
+        feedAnimRaf = requestAnimationFrame(step);
+      };
+      feedAnimRaf = requestAnimationFrame(step);
+    }
+
+    // 动画落点：视觉位置精确对齐整数，随后才走既有落点激活（存进度、挂载、起播、分页）
+    function finishFeedTransition(target) {
+      cancelFeedAnimation();
+      feedVisualIndex.value = target;
+      setFeedIndex(target);
+    }
+
+    // 滚轮 / 触控板（触控板手势在系统层就是连续小 deltaY 的 wheel 事件，同一条路径）：
+    // deltaY 累积过阈值触发一次单步切换；动画期间丢弃输入（锁定，防连滚跳多页）；
+    // 停手 160ms 后累积清零，半截手势不跨次拼凑。deltaY>0（向下滚）→ 下一部。
+    function onFeedWheel(event) {
+      if (viewMode.value !== 'feed' || feedItems.value.length === 0) return;
+      if (event && typeof event.preventDefault === 'function') event.preventDefault();
+      if (feedAnimating.value) { feedWheelAccum = 0; return; }
+      let dy = Number(event?.deltaY) || 0;
+      const mode = Number(event?.deltaMode) || 0;
+      if (mode === 1) dy *= 16; // 行模式换算到像素量级
+      else if (mode === 2) dy *= 600; // 页模式
+      feedWheelAccum += dy;
+      if (feedWheelDecayTimer) clearTimeout(feedWheelDecayTimer);
+      feedWheelDecayTimer = setTimeout(() => { feedWheelDecayTimer = null; feedWheelAccum = 0; }, 160);
+      if (Math.abs(feedWheelAccum) < FEED_WHEEL_THRESHOLD) return;
+      const dir = feedWheelAccum > 0 ? 1 : -1;
+      feedWheelAccum = 0;
+      feedGoTo(feedIndex.value + dir);
+    }
+
+    // 进入某个推荐流（kind 省略 = 当前流）。同流重入沿用原口径：池子在就续上次落点；
+    // 切到另一个流：当前流整池缓存、落点重置到新流第一部并起播（新流有缓存池复用
+    // 缓存、没有就现拉）。两个流的分页计数都在各自池子里，互不串扰。
+    async function enterFeed(kind) {
+      const target = (kind && FEED_KIND_DEFS[kind]) ? kind : feedKind.value;
+      if (viewMode.value === 'feed' && target === feedKind.value) return;
+      const switching = target !== feedKind.value;
+      if (switching) {
+        // 离开当前已加载的流：存进度、停播、整池缓存（不在推荐视图里时同样安全）
+        const item = currentFeedItem.value;
+        if (item) saveFeedProgress(item);
+        for (const [, el] of feedVideoEls) { try { el.pause(); } catch (_) {} }
+        feedPools[feedKind.value] = { items: feedItems.value, page: feedPage.value, hasMore: feedHasMore.value };
+      }
+      if (viewMode.value !== 'feed') leaveTheater(); // 若在剧场中，先按剧场口径保存进度并停播
+      feedKind.value = target;
+      viewMode.value = 'feed';
+      reportClientLog('INFO', `进入${FEED_KIND_DEFS[target].label}（竖屏推荐流）`);
+      feedRequest++; // 作废旧流在飞的拉取，避免串池
+      cancelFeedAnimation();
+      const cached = switching ? feedPools[target] : null;
+      if (cached && cached.items.length) {
+        feedItems.value = cached.items;
+        feedPage.value = cached.page;
+        feedHasMore.value = cached.hasMore;
+        feedError.value = '';
+        feedIndex.value = 0; // 切流落点重置到第一部
+      } else if (switching || feedItems.value.length === 0) {
+        feedItems.value = [];
+        feedPage.value = 0;
+        feedHasMore.value = false;
+        feedIndex.value = 0;
+        await initFeed();
+      }
+      await nextTick();
+      cancelFeedAnimation();
+      feedVisualIndex.value = feedIndex.value;
+      feedTargetIndex.value = feedIndex.value;
+      feedActivated = false;
+      setFeedIndex(feedIndex.value);
+      // test7：帧背景采样器退役（Rui 口径：横屏 cover 无留白、竖屏纯色底不填充），不再启动
+    }
+
+    function exitFeed() {
+      cancelFeedAnimation();
+      stopFeedBgSampler();
+      const item = currentFeedItem.value;
+      if (item) saveFeedProgress(item);
+      feedPools[feedKind.value] = { items: feedItems.value, page: feedPage.value, hasMore: feedHasMore.value };
+      for (const [, el] of feedVideoEls) { try { el.pause(); } catch (_) {} }
+      if (typeof document !== 'undefined' && document.fullscreenElement) {
+        document.exitFullscreen().catch(() => {});
+      }
+      viewMode.value = 'catalog';
+    }
+
+    // 推荐全屏：与剧场 toggleFullscreen 同一套 HTML5 全屏 API（Electron 下即窗口全屏）
+    function toggleFeedFullscreen() {
+      if (typeof document === 'undefined') return;
+      if (document.fullscreenElement) {
+        document.exitFullscreen().catch(() => {});
+        return;
+      }
+      const target = feedViewEl.value || document.documentElement;
+      if (target && typeof target.requestFullscreen === 'function') {
+        target.requestFullscreen().catch(err => notify('全屏模式调用失败: ' + (err?.message || err)));
+      }
+    }
+
+    // 单击播放/暂停、双击切换全屏（与剧场 handleVideoClick 同款 250ms 消抖）
+    function onFeedVideoClick(item) {
+      if (feedClickTimer) {
+        clearTimeout(feedClickTimer);
+        feedClickTimer = null;
+        toggleFeedFullscreen();
+      } else {
+        feedClickTimer = setTimeout(() => {
+          feedClickTimer = null;
+          toggleFeedPlay(item);
+        }, 250);
+      }
+    }
+
+    // 切换时序证据：流请求发起 / 起播相对滑落点的时间差（服务端日志可查）
+    function onFeedLoadStart(item) {
+      if (!item || !item.switchedAt) return;
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      reportClientLog('INFO', `推荐切换时序: 《${item.series_title}》 流请求发起 +${Math.round(now - item.switchedAt)}ms`);
+    }
+
+    // 离开推荐（切去剧场/目录等）时统一停播并落盘当前进度
+    watch(viewMode, (mode, prev) => {
+      if (prev === 'feed' && mode !== 'feed') {
+        stopFeedBgSampler();
+        const item = currentFeedItem.value;
+        if (item) saveFeedProgress(item);
+        for (const [, el] of feedVideoEls) { try { el.pause(); } catch (_) {} }
+      }
+    });
+
+    function registerFeedVideo(item, el) {
+      if (!item) return;
+      if (el) {
+        // 同一元素重复注册（ref 重入）：什么都不做——尤其不许再 play()，
+        // 否则用户刚按下的暂停会被这里撤销（test2 「不能暂停」的真因）
+        if (feedVideoEls.get(item.series_id) === el) return;
+        feedVideoEls.set(item.series_id, el);
+        if (el.readyState >= 1) layoutFeedVideo(item); // 元数据已就绪（重挂载）：立即按画面矩形布局
+        if (item === currentFeedItem.value && item.detail && el.paused) {
+          el.play().catch(() => { item.needsTap = true; });
+        }
+      } else {
+        const cur = feedVideoEls.get(item.series_id);
+        if (cur) { try { cur.pause(); } catch (_) {} feedVideoEls.delete(item.series_id); }
+        if (item.bvcSession) { try { item.bvcSession.stop(); } catch (_) {} item.bvcSession = null; item.bvcFallback = null; }
+      }
+    }
+
+    function onFeedPlay(item) {
+      item.playing = true;
+      item.needsTap = false;
+      item.reloading = false;
+      item.frameShown = true; // 首帧已出：封面占位淡出
+      const set = watchedMap.value.get(item.series_id) || new Set();
+      set.add(item.epIndex);
+      watchedMap.value.set(item.series_id, set);
+      if (item === currentFeedItem.value) {
+        reportClientLog('INFO', `推荐起播: 《${item.series_title}》 第 ${item.epIndex} 集（HEVC 预检仅参考；默认直出，失败按集兜底）`);
+        if (item.switchedAt) {
+          const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+          reportClientLog('INFO', `推荐切换时序: 《${item.series_title}》 起播 +${Math.round(now - item.switchedAt)}ms（滑落点→起播）`);
+          item.switchedAt = 0;
+        }
+      }
+    }
+
+    function onFeedPause(item) {
+      item.playing = false;
+      saveFeedProgress(item);
+    }
+
+    function onFeedLoadedMetadata(item, event) {
+      const video = event?.target;
+      if (!video) return;
+      layoutFeedVideo(item); // test6：元数据到位 → 视频元素缩到画面矩形（带子脱离视频元素）
+      item.d = video.duration || 0;
+      video.volume = Number(volume.value);
+      video.muted = isMuted.value;
+      if (item.resumeSec > 0 && item.resumeSec < (video.duration || 0)) {
+        try { video.currentTime = item.resumeSec; } catch (_) {}
+      }
+      item.resumeSec = 0;
+    }
+
+    function onFeedTimeUpdate(item, event) {
+      const video = event?.target;
+      if (!video) return;
+      item.t = video.currentTime || 0;
+      if (video.duration) item.d = video.duration;
+    }
+
+    function onFeedCanPlay(item, event) {
+      const video = event?.target;
+      if (!video) return;
+      item.retryCount = 0;
+      item.reloading = false;
+      if (video.videoWidth > 0 && video.videoHeight > 0) item.frameShown = true;
+      // 与剧场 checkVideoDimensionsFallback 同口径：有声音/时长但画面 0x0 = HEVC 解不出 → 本集切 hevc=0
+      if (video.videoWidth === 0 && video.videoHeight === 0 && Number(video.duration) > 0) {
+        engageFeedHevcFallback(item, '检测到视频画面尺寸为 0x0，当前环境可能不支持 HEVC 解码');
+      }
+    }
+
+    // 与剧场 engageHevcFallback 同口径：只给这一集切兼容片源，并预转码下一集
+    function engageFeedHevcFallback(item, reason) {
+      const ep = item.episodes.find(e => e.vid_index === item.epIndex);
+      const vid = ep?.vid || '';
+      if (!vid || hevcFallbackVids.has(vid) || item.fallbackTriggered) return;
+      item.fallbackTriggered = true;
+      resetFeedFrameBg(item); // 换兼容片源后捕获特性可能完全不同：帧背景重新采样
+      if (reason) reportClientLog('WARN', `${reason}，推荐本集已自动切换至兼容片源（hevc=0）: 《${item.series_title}》 第 ${item.epIndex} 集`);
+      addHevcFallbackVid(vid); // URL 随 hevcFallbackTick 重算为 hevc=0，<video> 自动换源
+      const next = item.episodes.find(e => e.vid_index === item.epIndex + 1);
+      if (next?.vid) fetch(`/api/prefetch/${encodeURIComponent(next.vid)}?full=1&hevc=0`, { method: 'POST' }).catch(() => {});
+      nextTick(() => {
+        const video = feedVideoEl(item);
+        if (video && item === currentFeedItem.value) video.play().catch(() => {});
+      });
+    }
+
+    function advanceFeedEpisode(item) {
+      const next = item.episodes.find(e => e.vid_index === item.epIndex + 1);
+      if (!next) return false;
+      saveFeedProgress(item);
+      item.epIndex = next.vid_index;
+      item.t = 0;
+      item.retryCount = 0;
+      item.retryToken++;
+      item.reloading = false;
+      item.fallbackTriggered = false;
+      item.error = '';
+      item.resumeSec = 0;
+      resetFeedFrameBg(item); // 新一集新流：帧背景重新采样
+      reportClientLog('INFO', `推荐连播: 《${item.series_title}》 自动进入第 ${next.vid_index} 集`);
+      nextTick(() => {
+        const video = feedVideoEl(item);
+        if (video && item === currentFeedItem.value) video.play().catch(() => { item.needsTap = true; });
+      });
+      return true;
+    }
+
+    function onFeedEnded(item) {
+      item.playing = false;
+      if (advanceFeedEpisode(item)) return;
+      // 本剧已播完：自动滑到下一部推荐剧
+      if (item === currentFeedItem.value && feedIndex.value < feedItems.value.length - 1) {
+        feedGoTo(feedIndex.value + 1);
+      }
+    }
+
+    // 与剧场 onVideoError 同一套策略，按滑块独立执行：code=3 按集兜底、0x0 按集兜底、
+    // code=4 探测 BYTEVC2_PROGRESSIVE 走 Bytevc2Stream 渐进播放；
+    // 以上路径都走完仍失败（终局失败）统一进 handleFeedTerminalFailure：先静默重试 2 次再出错误卡
+    async function onFeedVideoError(item, event) {
+      const video = event?.target || feedVideoEl(item);
+      if (!video) return;
+      if (item.bvcSession && item.bvcFallback) { item.bvcFallback(); return; }
+      const code = video.error?.code;
+      if (item.bvcFallbackActive) {
+        handleFeedTerminalFailure(item, 'ByteVC2 视频转换或播放失败，下滑跳过或点画面重试', 'ByteVC2 buffered');
+        return;
+      }
+      if (code === 3) {
+        const ep = item.episodes.find(e => e.vid_index === item.epIndex);
+        if (ep?.vid && !hevcFallbackVids.has(ep.vid) && !item.fallbackTriggered) {
+          engageFeedHevcFallback(item, '视频解码失败（code=3），判定本集片源编码与当前环境不兼容');
+          return;
+        }
+        handleFeedTerminalFailure(item, '视频解码失败，下滑跳过或点画面重试', '解码失败 code=3（按集兜底后）');
+        return;
+      }
+      if (code === 4) {
+        const streamUrl = feedStreamUrl(item);
+        if (!streamUrl) { handleFeedTerminalFailure(item, '视频源加载异常，下滑跳过或点画面重试', '无流地址'); return; }
+        try {
+          const probeRes = await fetch(streamUrl, { method: 'GET', headers: { Range: 'bytes=0-0' } });
+          if (!probeRes.ok) {
+            const errData = await probeRes.json().catch(() => null);
+            if (errData?.code === 'BYTEVC2_PROGRESSIVE' && window.Bytevc2Stream?.supported() && Number(errData.duration) > 0) {
+              item.error = '';
+              const progressiveUrl = streamUrl.replace(/([?&])mse=1(?=&|$)/, '$1mse=stream');
+              try { item.bvcSession?.stop(); } catch (_) {}
+              item.bvcFallback = () => {
+                reportClientLog('WARN', '推荐 ByteVC2 分片播放失败，回退至完整转换');
+                resetFeedFrameBg(item); // 回退成完整转换流：帧背景重新采样
+                item.resumeSec = video.currentTime || 0;
+                try { item.bvcSession?.stop(); } catch (_) {}
+                item.bvcSession = null;
+                item.bvcFallbackActive = true;
+                video.src = streamUrl.replace(/([?&])mse=1(?=&|$)/, '$1mse=buffered');
+                video.load();
+                video.play().catch(() => {});
+              };
+              try {
+                item.bvcSession = window.Bytevc2Stream.start(video, progressiveUrl, Number(errData.duration), item.bvcFallback);
+              } catch (_) { item.bvcFallback(); return; }
+              video.play().catch(() => {});
+              return;
+            }
+            if (errData?.code === 'EMPTY_RESPONSE') { handleFeedTerminalFailure(item, '上游返回空响应（设备鉴权受限），可到菜单里生成新的设备ID后重试', '服务端空响应 EMPTY_RESPONSE'); return; }
+            if (errData?.code === 'UNSUPPORTED_HEVC') { handleFeedTerminalFailure(item, errData.error || '当前设备不支持 HEVC 解码，且本集暂无兼容片源', 'UNSUPPORTED_HEVC'); return; }
+            if (errData?.error) { handleFeedTerminalFailure(item, `${errData.error}；下滑跳过或点画面重试`, '上游错误'); return; }
+          }
+        } catch (_) { /* 探测失败按瞬时错误走自动重试 */ }
+        handleFeedTerminalFailure(item, '视频源加载或格式异常，下滑跳过或点画面重试', '直出 code=4');
+        return;
+      }
+      if (code === 2) { handleFeedTerminalFailure(item, '视频流读取中断（网络或取流异常），点画面重试', '网络 code=2'); return; }
+      handleFeedTerminalFailure(item, '视频加载失败，下滑跳过或点画面重试', '未知错误');
+    }
+
+    // 重建本滑块的流（停 ByteVC2 会话、refreshTick++ 让 URL 重算、video 重新 load）；
+    // 不动 retryCount / error —— 计数与错误卡由调用方（静默重试/手动重试）决定
+    function reloadFeedStream(item) {
+      if (item.bvcSession) { try { item.bvcSession.stop(); } catch (_) {} item.bvcSession = null; item.bvcFallback = null; }
+      item.bvcFallbackActive = false;
+      resetFeedFrameBg(item); // 流重建：帧背景重新采样（捕获特性跟流走）
+      item.frameShown = false; // 重新加载：封面占位先回来，避免黑屏等待
+      item.refreshTick++;
+      nextTick(() => {
+        const video = feedVideoEl(item);
+        if (video) { video.load(); if (item === currentFeedItem.value) video.play().catch(() => {}); }
+      });
+    }
+
+    // 终局失败统一入口：先静默重试整集 FEED_SILENT_RETRIES 次（间隔约 1 秒、重建流地址，
+    // 界面只显示加载中/封面占位，不出错误卡）——偶发加载失败在这一层就被救回；
+    // 静默重试也失败才落错误卡（保留手动「重试本集」）。失败详情（剧 id、vid、路径）写日志备查。
+    function handleFeedTerminalFailure(item, message, pathLabel) {
+      const ep = item.episodes.find(e => e.vid_index === item.epIndex);
+      const vid = ep?.vid || '';
+      if (item.retryCount < FEED_SILENT_RETRIES) {
+        item.retryCount++;
+        item.reloading = true;
+        item.error = '';
+        item.frameShown = false;
+        const token = ++item.retryToken;
+        reportClientLog('WARN', `推荐加载失败，静默重试 (${item.retryCount}/${FEED_SILENT_RETRIES}): 《${item.series_title}》 第 ${item.epIndex} 集 series_id=${item.series_id} vid=${vid} 路径=${pathLabel} 原因=${message}`);
+        setTimeout(() => {
+          if (item.retryToken !== token || viewMode.value !== 'feed') return;
+          item.reloading = false;
+          reloadFeedStream(item);
+        }, 1000);
+        return;
+      }
+      item.reloading = false;
+      reportClientLog('ERROR', `推荐加载最终失败: 《${item.series_title}》 第 ${item.epIndex} 集 series_id=${item.series_id} vid=${vid} 路径=${pathLabel} 原因=${message}`);
+      item.error = message;
+    }
+
+    // 错误卡上的手动重试：作废待执行的静默重试、计数清零后重建流；
+    // 详情本身没拉到的，重拉详情（拉到后当前滑块直接起播）
+    function retryFeedItem(item) {
+      item.retryToken++;
+      item.reloading = false;
+      item.error = '';
+      item.retryCount = 0;
+      if (!item.detail) {
+        ensureFeedDetail(item).then(() => {
+          if (item.detail && item === currentFeedItem.value) {
+            nextTick(() => {
+              const video = feedVideoEl(item);
+              if (video) video.play().catch(() => { item.needsTap = true; });
+            });
+          }
+        });
+        return;
+      }
+      reloadFeedStream(item);
+    }
+
+    // 收藏与剧场 toggleFavCurrent 同一接口；剧目若正在剧场打开，收藏态同步过去
+    async function toggleFeedFav(item) {
+      if (!item) return;
+      try {
+        const res = await fetch('/api/favorites/toggle', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            series_id: item.series_id,
+            series_title: item.series_title,
+            cover: item.cover,
+            episode_count: item.detail?.total || item.episode_count || item.episodes.length
+          })
+        }).then(r => r.json());
+        if (res.error) throw new Error(res.error);
+        item.fav = !!res.is_favorite;
+        if (activeSeries.value?.series_id === item.series_id) isFavorited.value = item.fav;
+      } catch (err) {
+        console.error('推荐收藏切换失败:', err);
+        notify('收藏保存失败，请稍后重试');
+      }
+    }
+
+    function openTheaterFromFeed(item) {
+      if (!item) return;
+      saveFeedProgress(item);
+      openTheater({
+        series_id: item.series_id,
+        series_title: item.series_title,
+        cover: item.cover,
+        description: item.description,
+        tags: item.tags
+      });
+    }
+
+    function toggleFeedPlay(item) {
+      const video = feedVideoEl(item);
+      if (!video) return;
+      if (item.error) { retryFeedItem(item); return; }
+      if (video.paused) {
+        video.play().catch(() => {});
+        item.needsTap = false;
+        flashFeedIcon('play');
+      } else {
+        video.pause();
+        flashFeedIcon('pause');
+      }
+    }
+
+    function feedProgressPercent(item) {
+      if (!item || !item.d) return 0;
+      return Math.min(100, Math.max(0, (item.t / item.d) * 100));
+    }
+
     // ================= 辅助工具方法 =================
 
     function formatTime(seconds) {
@@ -2404,6 +3615,34 @@ const app = createApp({
         }
       }
 
+      if (viewMode.value === 'feed') {
+        // 推荐模式：↑↓/PageUp/PageDown 换剧（与剧场的上下集语义分开），空格暂停/继续，
+        // F/双击 全屏，Esc 先退全屏、再按 Esc 才退出推荐
+        if (e.code === 'ArrowDown' || e.code === 'PageDown' || e.key === 'ArrowDown' || e.key === 'PageDown') {
+          e.preventDefault();
+          e.target?.blur?.();
+          feedGoTo(feedIndex.value + 1);
+        } else if (e.code === 'ArrowUp' || e.code === 'PageUp' || e.key === 'ArrowUp' || e.key === 'PageUp') {
+          e.preventDefault();
+          e.target?.blur?.();
+          feedGoTo(feedIndex.value - 1);
+        } else if (e.code === 'Space' || e.key === ' ' || e.key === 'Spacebar') {
+          e.preventDefault();
+          const item = currentFeedItem.value;
+          if (item) toggleFeedPlay(item);
+        } else if (e.key?.toLowerCase() === 'f') {
+          e.preventDefault();
+          e.target?.blur?.();
+          toggleFeedFullscreen();
+        } else if (e.code === 'Escape' || e.key === 'Escape') {
+          e.preventDefault();
+          if (document.fullscreenElement) { document.exitFullscreen().catch(console.error); return; }
+          if (Date.now() - fullscreenExitAt < 300) return;
+          exitFeed();
+        }
+        return;
+      }
+
       if (viewMode.value === 'theater') {
         resetControlsTimer();
         const isSpace = e.code === 'Space' || e.key === ' ' || e.key === 'Spacebar' || e.key?.toLowerCase() === 'k';
@@ -2489,17 +3728,32 @@ const app = createApp({
 
     onMounted(() => {
       fetchDeviceInfo();
+      // test6：版本号启动即拉——此前只在打开「关于」时才拉，推荐页的帧背景诊断行
+      // （按 test 版判断显隐）因此永远等不到版本号、永不渲染
+      fetch('/api/system/version').then(res => (res.ok ? res.json() : null)).then(data => {
+        if (data && typeof data.version === 'string') appVersion.value = data.version;
+      }).catch(() => {});
       loadPreferences();
       loadSearchHistory();
       loadCatalog();
       checkForUpdate();
       checkLastUpdateResult();
+      // 1.2.0-test2：打开软件直接进推荐——挂载落定后自动切过去并起播第一部，不用再点导航。
+      // 1.2.0-test5：默认流是排第一的「漫剧推荐」（feedKind 初值 comic），enterFeed() 无参即进当前流。
+      // 延后一拍（setTimeout）等首帧渲染就绪；单测 harness 的存根计时器不会触发这条自动路径。
+      setTimeout(() => { if (viewMode.value !== 'feed') enterFeed().catch(() => {}); }, 30);
       window.addEventListener('keydown', handleKeyDown);
       window.addEventListener('click', handleGlobalClick);
       window.addEventListener('mousemove', handleWindowMouseMove);
       document.addEventListener?.('pointerdown', handleGlobalPointerDown, true);
       document.addEventListener?.('focusin', handleGlobalFocusIn);
       window.addEventListener('pagehide', saveProgressNow);
+      window.addEventListener('pagehide', () => {
+        if (viewMode.value === 'feed') {
+          const item = currentFeedItem.value;
+          if (item) saveFeedProgress(item);
+        }
+      });
       document.addEventListener?.('fullscreenchange', fullscreenChanged);
       if (navigator.mediaSession) {
         const actions = { play: () => videoEl.value?.play(), pause: () => videoEl.value?.pause(), previoustrack: playPrevEpisode, nexttrack: playNextEpisode };
@@ -2511,6 +3765,9 @@ const app = createApp({
       progressTimer = setInterval(() => {
         if (viewMode.value === 'theater' && isPlaying.value) {
           saveProgressNow();
+        } else if (viewMode.value === 'feed') {
+          const item = currentFeedItem.value;
+          if (item && item.playing) saveFeedProgress(item);
         }
       }, 4000);
     });
@@ -2577,6 +3834,60 @@ const app = createApp({
       goHome,
       openTheater,
       closeTheater,
+      feedItems,
+      feedIndex,
+      feedLoading,
+      feedError,
+      feedHasMore,
+      feedStageEl,
+      feedViewEl,
+      feedVisualIndex,
+      feedTargetIndex,
+      feedAnimating,
+      feedSlideStyle,
+      onFeedWheel,
+      currentFeedItem,
+      enterFeed,
+      exitFeed,
+      initFeed,
+      loadFeedPage,
+      preheatFeedItem,
+      toggleFeedFullscreen,
+      onFeedVideoClick,
+      onFeedLoadStart,
+      ensureFeedDetail,
+      setFeedIndex,
+      feedGoTo,
+      isFeedSlot,
+      feedStreamUrl,
+      registerFeedVideo,
+      feedVideoRefFor,
+      feedFlash,
+      feedBgSrc,
+      onFeedBgError,
+      feedKind,
+      feedKindLabel,
+      feedCanvasRefFor,
+      drawFeedFrameBg,
+      tickFeedFrameBg,
+      resetFeedFrameBg,
+      layoutFeedVideo,
+      feedDiagVisible,
+      feedDiagText,
+      onFeedPlay,
+      onFeedPause,
+      onFeedLoadedMetadata,
+      onFeedTimeUpdate,
+      onFeedCanPlay,
+      onFeedEnded,
+      onFeedVideoError,
+      advanceFeedEpisode,
+      retryFeedItem,
+      toggleFeedFav,
+      openTheaterFromFeed,
+      toggleFeedPlay,
+      feedProgressPercent,
+      saveFeedProgress,
       switchEpisode,
       playPrevEpisode,
       playNextEpisode,
@@ -2603,6 +3914,7 @@ const app = createApp({
       updateProgress,
       updateError,
       startAutoUpdate,
+      checkForUpdate,
       checkForUpdateFromMenu,
       enhanceCanvas,
       enhanceEnabled,

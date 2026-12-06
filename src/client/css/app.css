@@ -3466,3 +3466,232 @@ html.platform-win .app-header { padding-right: 160px; }
 
 /* 浏览方式切换（全部 / 排行榜）选中态 */
 .chip-item.active { background: #e8364f; color: #fff; border-color: #e8364f; }
+
+/* ===== 推荐：竖屏推荐流（满屏 + 虚化背景 + 本地个性化重排） ===== */
+/* 顶栏常驻：推荐只占横线以下的内容区并在其中铺满（与 .theater-view 同约定：top 60px 起） */
+.feed-view {
+  position: fixed;
+  top: 60px;
+  left: 0;
+  width: 100vw;
+  height: calc(100vh - 60px);
+  background: #060709;
+  z-index: 200;
+}
+/* test4：舞台不再是滚动容器——滑块绝对定位堆叠，切换只动 transform（合成层动画）。
+   没有滚动就没有滚动条、没有 snap 对齐误差，静止时滑块与舞台严丝合缝不露边 */
+.feed-stage {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+.feed-slide {
+  position: absolute;
+  inset: 0;
+  background: #000;
+  overflow: hidden;
+  will-change: transform;
+  backface-visibility: hidden;
+}
+/* test7 退役：封面虚化层 / 帧采样画布层 / 诊断行三套样式随帧背景机制一并摘除
+   ——模板已不再渲染这三层。横屏 cover 铺满无留白；竖屏 contain 居中，
+   两侧即滑块自身的纯色深底（#000），不做任何填充 */
+/* 前景视频：元素盒由 layoutFeedVideo 按方向内联落位——横屏 cover 矩形铺满舞台、
+   竖屏 contain 矩形居中；盒内画面与盒同比例，object-fit 在此只作兜底 */
+.feed-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: transparent;
+  cursor: pointer;
+  z-index: 1;
+}
+/* 封面占位：视频首帧出来前先顶住画面，playing 后淡出 */
+.feed-cover-ph {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  z-index: 1;
+  pointer-events: none;
+  transition: opacity 0.35s ease;
+}
+.feed-cover-ph.is-hidden { opacity: 0; }
+/* test7：横屏滑块（layoutFeedVideo 落值为 'cover'）的封面占位也按 cover 铺满——首帧
+   出来前顶画面的封面不再留上下带（fixpkg2 第二处改动的口径，仅限横屏分流；
+   竖屏占位维持 contain，与视频同口径居中、两侧纯色深底） */
+.feed-slide.is-cover .feed-cover-ph { object-fit: cover; }
+.feed-status {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  color: var(--text-sub);
+  z-index: 4;
+}
+.feed-loading-more {
+  position: absolute;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(20, 23, 31, 0.72);
+  text-align: center;
+  color: var(--text-sub);
+  font-size: 12px;
+  z-index: 5;
+  pointer-events: none;
+  white-space: nowrap;
+}
+.feed-center-hint {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: #fff;
+  font-size: 14px;
+  pointer-events: none;
+  z-index: 3;
+}
+.feed-center-hint.is-tap { pointer-events: auto; cursor: pointer; }
+.feed-center-hint .play-icon {
+  font-size: 54px;
+  line-height: 1;
+  opacity: 0.92;
+  text-shadow: 0 4px 18px rgba(0, 0, 0, 0.6);
+}
+.feed-tap-text { text-shadow: 0 2px 8px rgba(0, 0, 0, 0.7); }
+.feed-error {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 0 24px;
+  text-align: center;
+  color: #f3d3d7;
+  background: rgba(6, 7, 9, 0.55);
+  z-index: 4;
+}
+.feed-error p { margin: 0; font-size: 14px; line-height: 1.6; max-width: 420px; }
+.feed-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2;
+}
+.feed-meta {
+  position: absolute;
+  left: 16px;
+  right: 92px;
+  bottom: 26px;
+  color: #fff;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.75);
+}
+.feed-title { margin: 0 0 6px; font-size: 19px; font-weight: 700; line-height: 1.3; }
+.feed-ep-badge {
+  display: inline-block;
+  font-size: 12px;
+  color: #ffd7de;
+  background: rgba(232, 54, 79, 0.85);
+  border-radius: 4px;
+  padding: 2px 8px;
+  margin-bottom: 8px;
+}
+.feed-intro {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: rgba(255, 255, 255, 0.88);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.feed-actions {
+  position: absolute;
+  right: 10px;
+  bottom: 64px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  pointer-events: auto;
+}
+.feed-action-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  background: none;
+  border: none;
+  cursor: pointer;
+  color: #fff;
+  font-size: 11px;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.8);
+  padding: 0;
+}
+.feed-action-icon {
+  font-size: 24px;
+  width: 46px;
+  height: 46px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(20, 23, 31, 0.55);
+  border-radius: 50%;
+}
+.feed-action-btn:hover .feed-action-icon { background: rgba(38, 44, 58, 0.75); }
+.feed-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: rgba(255, 255, 255, 0.18);
+}
+.feed-progress-bar { height: 100%; background: var(--accent); transition: width 0.25s linear; }
+/* 操作提示在左上角：底部只留信息层与操作列，
+   简介（左下、最多两行）与提示不再挤在同一角落重叠；
+   1.2.0 转正：流名徽标与右上角全屏/退出按钮按 Rui 要求摘除，离开推荐走顶栏导航与 Esc，
+   全屏走 F 键/双击；提示回到左上角第一行 */
+.feed-nav-hint {
+  position: absolute;
+  left: 16px;
+  top: 14px;
+  z-index: 5;
+  color: rgba(255, 255, 255, 0.55);
+  font-size: 12px;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
+  pointer-events: none;
+}
+/* 暂停/继续闪现图标：中央大图标，缩放淡出后由 JS 计时摘除 */
+.feed-flash-icon {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 6;
+  font-size: 72px;
+  line-height: 1;
+  color: rgba(255, 255, 255, 0.95);
+  text-shadow: 0 4px 24px rgba(0, 0, 0, 0.65);
+  pointer-events: none;
+  animation: feed-flash-anim 0.55s ease-out forwards;
+}
+@keyframes feed-flash-anim {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(0.65); }
+  25% { opacity: 0.95; transform: translate(-50%, -50%) scale(1); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(1.12); }
+}

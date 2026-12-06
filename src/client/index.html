@@ -18,8 +18,9 @@
           <span class="brand-name"><span class="brand-accent">红果</span><span class="brand-suffix">开源播放器</span></span>
         </div>
         <nav class="nav-tabs">
+          <button class="nav-item" :class="{ active: viewMode === 'feed' && feedKind === 'comic' }" @click="enterFeed('comic')">🎞️ 漫剧推荐</button>
+          <button class="nav-item" :class="{ active: viewMode === 'feed' && feedKind === 'real' }" @click="enterFeed('real')">🎥 真人剧推荐</button>
           <button class="nav-item" :class="{ active: currentTab === 'hot-drama' && viewMode === 'catalog' }" @click="switchTab('hot-drama')">🔥 热门榜单</button>
-          <button class="nav-item" :class="{ active: currentTab === 'actors' && viewMode === 'catalog' }" @click="switchTab('actors')">🌟 剧星榜</button>
           <button class="nav-item" :class="{ active: currentTab === 'real-drama' && viewMode === 'catalog' }" @click="switchTab('real-drama')">🎭 真人短剧</button>
           <button class="nav-item" :class="{ active: currentTab === 'comic-drama' && viewMode === 'catalog' }" @click="switchTab('comic-drama')">🎨 精品漫剧</button>
           <button class="nav-item" :class="{ active: currentTab === 'ai-drama' && viewMode === 'catalog' }" @click="switchTab('ai-drama')">🤖 AI 短剧</button>
@@ -151,118 +152,6 @@
         <button class="chip-item" :class="{ active: !rankMode }" @click="setRankMode(false)">全部</button>
         <button class="chip-item" :class="{ active: rankMode }" @click="setRankMode(true)">🏆 排行榜</button>
       </section>
-
-      <!-- 剧星榜（演员排行榜）视图 -->
-      <div v-if="viewMode === 'catalog' && currentTab === 'actors'" class="actor-ranking-container">
-        <!-- 榜单横幅介绍 -->
-        <div class="actor-banner">
-          <div class="actor-banner-content">
-            <div class="actor-banner-title-row">
-              <span class="actor-banner-icon">🌟</span>
-              <h2 class="actor-banner-title">红果短剧 · 剧星榜</h2>
-              <span v-if="actorRankDate" class="actor-rank-date-badge">统计截至 {{ actorRankDate }}</span>
-            </div>
-            <p class="actor-banner-desc">按演员参演剧播放量、粉丝关注及全网讨论热度综合排序 · 点击演员卡片查看详细主页与全部参演短剧</p>
-          </div>
-        </div>
-
-        <!-- 演员性别分类筛选条 -->
-        <div class="actor-filter-bar">
-          <span class="actor-filter-label">演员筛选：</span>
-          <div class="actor-filter-chips">
-            <button
-              class="actor-filter-chip"
-              :class="{ active: actorGender === 'all' }"
-              @click="switchActorGender('all')"
-            >
-              🌟 全部
-            </button>
-            <button
-              class="actor-filter-chip"
-              :class="{ active: actorGender === 'male' }"
-              @click="switchActorGender('male')"
-            >
-              👨 男演员
-            </button>
-            <button
-              class="actor-filter-chip"
-              :class="{ active: actorGender === 'female' }"
-              @click="switchActorGender('female')"
-            >
-              👩 女演员
-            </button>
-          </div>
-        </div>
-
-        <!-- 演员骨架屏加载 -->
-        <div v-if="loadingActors" class="actor-grid" aria-label="正在加载剧星榜" aria-busy="true">
-          <div v-for="n in 8" :key="n" class="skeleton-actor-card" aria-hidden="true">
-            <div class="skeleton-avatar"></div>
-            <div class="skeleton-line" style="width: 60%; margin: 12px auto 6px;"></div>
-            <div class="skeleton-line short" style="width: 40%; margin: 0 auto;"></div>
-          </div>
-        </div>
-
-        <!-- 演员为空状态 -->
-        <div v-else-if="actors.length === 0" class="empty-state">
-          <span class="empty-icon">🎭</span>
-          <h3>暂无剧星榜数据</h3>
-          <p>请稍后刷新重试</p>
-        </div>
-
-        <!-- 演员卡片网格 -->
-        <div v-else class="actor-grid">
-          <div
-            v-for="actor in actors"
-            :key="actor.actor_id"
-            class="actor-card"
-            :class="'rank-top-' + actor.rank"
-            @click="openActorDetail(actor)"
-          >
-            <!-- 排名与名次变化标识 -->
-            <div class="actor-card-header">
-              <div class="actor-rank-badge" :class="'top-' + actor.rank">
-                <span v-if="actor.rank === 1" class="rank-medal">🥇</span>
-                <span v-else-if="actor.rank === 2" class="rank-medal">🥈</span>
-                <span v-else-if="actor.rank === 3" class="rank-medal">🥉</span>
-                <span class="rank-num">TOP {{ actor.rank }}</span>
-              </div>
-              <div class="actor-rank-change" :class="getRankChangeClass(actor.rank_change)">
-                <span v-if="actor.rank_change?.type === 1">▲ {{ actor.rank_change.num || 1 }}</span>
-                <span v-else-if="actor.rank_change?.type === 2">▼ {{ actor.rank_change.num || 1 }}</span>
-                <span v-else>—</span>
-              </div>
-            </div>
-
-            <!-- 头像与人气 -->
-            <div class="actor-avatar-wrapper">
-              <img :src="actor.avatar" :alt="actor.name" class="actor-avatar" loading="lazy" referrerpolicy="no-referrer" @error="onAvatarError" />
-            </div>
-
-            <div class="actor-content">
-              <h3 class="actor-name" :title="actor.name">{{ actor.name }}</h3>
-              <div class="actor-score-tag">
-                <span class="fire-icon">🔥</span> {{ actor.score || '人气热推' }}
-              </div>
-              <div v-if="actor.sub_titles?.length" class="actor-tags">
-                <span v-for="(tag, i) in actor.sub_titles" :key="i" class="actor-tag">{{ tag }}</span>
-              </div>
-              <p v-if="actor.intro" class="actor-intro" :title="actor.intro">{{ actor.intro }}</p>
-            </div>
-
-            <div class="actor-card-footer">
-              <span class="view-works-btn">主页与作品 ❯</span>
-            </div>
-          </div>
-        </div>
-
-        <!-- 演员榜分页器 -->
-        <div v-if="actors.length > 0" class="pagination-bar">
-          <button :disabled="actorPage <= 1 || loadingActors" class="page-btn" @click="changeActorPage(-1)">上一页</button>
-          <span class="page-indicator">第 {{ actorPage }} 页</span>
-          <button :disabled="loadingActors || !actorHasMore" class="page-btn" @click="changeActorPage(1)">下一页</button>
-        </div>
-      </div>
 
       <!-- 剧集卡片网格列表 -->
       <div v-if="viewMode === 'catalog' && currentTab !== 'actors'" class="catalog-container">
@@ -632,6 +521,99 @@
           </div>
         </aside>
       </div>
+
+      <!-- 推荐：竖屏推荐流（交互照红果 App 首页：满屏播放、上下滑换剧、自动连播、本地个性化重排） -->
+      <!-- test4：无滚动容器——滑块在舞台内绝对定位，切换只靠 transform 位移（feedSlideStyle） -->
+      <div v-if="viewMode === 'feed'" class="feed-view" ref="feedViewEl" @wheel="onFeedWheel">
+        <div class="feed-stage" ref="feedStageEl">
+          <div v-if="feedLoading && feedItems.length === 0" class="feed-status">
+            <div class="spinner"></div>
+            <span>正在加载推荐…</span>
+          </div>
+          <div v-else-if="feedError && feedItems.length === 0" class="feed-status">
+            <span class="empty-icon">⚠️</span>
+            <h3>推荐流加载失败</h3>
+            <p>{{ feedError }}</p>
+            <button class="retry-btn" @click="initFeed">重试</button>
+          </div>
+          <template v-for="(item, i) in feedItems" :key="item.series_id">
+          <section
+            v-if="isFeedSlot(i)"
+            class="feed-slide"
+            :class="{ 'is-current': i === feedIndex, 'is-cover': item.feedLayout === 'cover' }"
+            :style="feedSlideStyle(i)"
+          >
+            <!-- test7：滑块内不再有任何背景填充层——横屏视频 cover 铺满无留白；竖屏 contain
+                 居中、两侧即滑块自身的纯色深底（test1 口径）。test5/test6 的封面虚化层与
+                 帧采样画布层已随帧背景机制一并退役（app.js 保留代码不启用） -->
+            <!-- 窗口内（前/当前/后）滑块挂真实 <video>（section 本身已按 isFeedSlot 只渲染窗口内滑块）：最多 3 个播放器实例 -->
+            <video
+              v-if="item.detail"
+              :ref="feedVideoRefFor(item)"
+              class="feed-video"
+              :src="feedStreamUrl(item)"
+              playsinline
+              preload="auto"
+              @play="onFeedPlay(item)"
+              @pause="onFeedPause(item)"
+              @loadedmetadata="onFeedLoadedMetadata(item, $event)"
+              @timeupdate="onFeedTimeUpdate(item, $event)"
+              @canplay="onFeedCanPlay(item, $event)"
+              @loadstart="onFeedLoadStart(item)"
+              @ended="onFeedEnded(item)"
+              @error="onFeedVideoError(item, $event)"
+              @click="onFeedVideoClick(item)"
+            ></video>
+            <!-- 封面占位层：滑过去先瞬间看到封面，视频首帧出来（playing）后淡出，不出现黑屏等待 -->
+            <img :src="item.cover" class="feed-cover-ph" :class="{ 'is-hidden': item.frameShown || item.playing }" @error="onImageError" :alt="item.series_title" />
+
+            <!-- 当前滑块的加载/播放提示层 -->
+            <div v-if="i === feedIndex && (!item.detail || item.reloading) && !item.error" class="feed-center-hint">
+              <div class="spinner"></div>
+              <span>正在加载…</span>
+            </div>
+            <!-- test5：中央常驻播放按钮只在「自动播放被拦、必须点一下」时出现（needsTap）。
+                 用户手动暂停后不许再冒常驻 ▶ ——暂停/继续的中央指示只有 flashFeedIcon 一条路径 -->
+            <div v-else-if="i === feedIndex && item.needsTap && !item.error" class="feed-center-hint is-tap" @click="toggleFeedPlay(item)">
+              <span class="play-icon">▶</span>
+              <span class="feed-tap-text">点击播放</span>
+            </div>
+            <div v-if="i === feedIndex && item.error" class="feed-error">
+              <span class="error-icon">⚠️</span>
+              <p>{{ item.error }}</p>
+              <button class="retry-btn" @click="retryFeedItem(item)">重试本集</button>
+            </div>
+
+            <!-- 叠加信息层：剧名 / 集数 / 简介 / 收藏 / 看全集 / 进度条 -->
+            <div class="feed-overlay">
+              <div class="feed-meta">
+                <h3 class="feed-title">{{ item.series_title }}</h3>
+                <span class="feed-ep-badge">第 {{ item.epIndex || 1 }} 集<template v-if="item.episodes.length"> / 全 {{ item.episodes.length }} 集</template><template v-else-if="item.episode_count"> / 全 {{ item.episode_count }} 集</template></span>
+                <p v-if="item.intro || item.description" class="feed-intro">{{ item.intro || item.description }}</p>
+              </div>
+              <div class="feed-actions">
+                <button type="button" class="feed-action-btn" :class="{ favorited: item.fav }" @click="toggleFeedFav(item)" :title="item.fav ? '取消收藏' : '追剧/收藏'">
+                  <span class="feed-action-icon">{{ item.fav ? '❤️' : '🤍' }}</span>
+                  <span class="feed-action-label">{{ item.fav ? '已收藏' : '收藏' }}</span>
+                </button>
+                <button type="button" class="feed-action-btn" @click="openTheaterFromFeed(item)" title="到剧场看全集">
+                  <span class="feed-action-icon">📺</span>
+                  <span class="feed-action-label">看全集</span>
+                </button>
+              </div>
+              <div class="feed-progress">
+                <div class="feed-progress-bar" :style="{ width: feedProgressPercent(item) + '%' }"></div>
+              </div>
+            </div>
+          </section>
+          </template>
+          <div v-if="feedLoading && feedItems.length > 0" class="feed-loading-more">正在加载更多推荐…</div>
+        </div>
+        <!-- 暂停/继续切换时中央闪现的 ⏸/▶ 反馈图标 -->
+        <div v-if="feedFlash.icon" :key="feedFlash.key" class="feed-flash-icon" aria-hidden="true">{{ feedFlash.icon === 'pause' ? '⏸' : '▶' }}</div>
+        <div class="feed-nav-hint">滚轮 / ↑↓ 换剧 · 空格暂停 · 双击 / F 全屏</div>
+
+      </div>
     </main>
 
     <!-- 演员个人主页与参演短剧弹窗 -->
@@ -644,7 +626,6 @@
               <div class="actor-profile-title-row">
                 <h2 class="actor-profile-name">{{ activeActor.name }}</h2>
                 <span v-if="activeActor.score" class="actor-score-tag"><span class="fire-icon">🔥</span> {{ activeActor.score }}</span>
-                <span v-if="activeActor.rank" class="actor-rank-pill">剧星榜 TOP {{ activeActor.rank }}</span>
               </div>
               <p v-if="activeActorDetail?.intro || activeActor.intro" class="actor-profile-intro">
                 {{ activeActorDetail?.intro || activeActor.intro }}
@@ -999,13 +980,13 @@
         <div class="about-modal-body">
           <p class="about-desc">
             一款基于 Electron、Node.js 与 Vue 打造的开源跨平台红果短剧原生桌面播放客户端。
-            无需安装安卓模拟器，内置流媒体解密与本地代理，提供剧目检索、演员榜单、沉浸式影院观影与本地进度记忆。
+            无需安装安卓模拟器，内置流媒体解密与本地代理，提供剧目检索、演员主页、沉浸式影院观影与本地进度记忆。
           </p>
           <div class="about-feature-tags">
             <span class="about-tag">🎬 实时流式解密</span>
             <span class="about-tag">🚀 免安卓模拟器</span>
             <span class="about-tag">📱 沉浸式自适应画幅</span>
-            <span class="about-tag">🌟 剧星榜与演员主页</span>
+            <span class="about-tag">🌟 演员主页</span>
             <span class="about-tag">⚡ 智能节点加速</span>
           </div>
           <div class="about-update-row">
