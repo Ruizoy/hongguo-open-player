@@ -2369,7 +2369,13 @@ const app = createApp({
       if (!item) return () => {};
       let fn = feedVideoRefCache.get(item);
       if (!fn) {
-        fn = (el) => registerFeedVideo(item, el);
+        // 闭包记住自己挂载的那个元素：卸载回调只给 null、不给旧元素，
+        // 凭 series_id 回表查会停错对象（见 unregisterFeedVideo 的说明）。
+        let myEl = null;
+        fn = (el) => {
+          if (el) { myEl = el; registerFeedVideo(item, el); }
+          else { unregisterFeedVideo(item, myEl); myEl = null; }
+        };
         feedVideoRefCache.set(item, fn);
       }
       return fn;
@@ -3037,7 +3043,7 @@ const app = createApp({
       }
       await nextTick();
       const video = feedVideoEl(item);
-      if (video && item.detail) {
+      if (video && item.detail && !feedAutoplayBlocked(item)) {
         video.muted = isMuted.value;
         video.volume = Number(volume.value);
         video.play().then(() => { item.needsTap = false; }).catch(err => {
@@ -3162,7 +3168,7 @@ const app = createApp({
         // 离开当前已加载的流：存进度、停播、整池缓存（不在推荐视图里时同样安全）
         const item = currentFeedItem.value;
         if (item) saveFeedProgress(item);
-        for (const [, el] of feedVideoEls) { try { el.pause(); } catch (_) {} }
+        stopAllFeedVideos();
         feedPools[feedKind.value] = { items: feedItems.value, page: feedPage.value, hasMore: feedHasMore.value };
       }
       if (viewMode.value !== 'feed') leaveTheater(); // 若在剧场中，先按剧场口径保存进度并停播
@@ -3200,7 +3206,7 @@ const app = createApp({
       const item = currentFeedItem.value;
       if (item) saveFeedProgress(item);
       feedPools[feedKind.value] = { items: feedItems.value, page: feedPage.value, hasMore: feedHasMore.value };
-      for (const [, el] of feedVideoEls) { try { el.pause(); } catch (_) {} }
+      stopAllFeedVideos();
       if (typeof document !== 'undefined' && document.fullscreenElement) {
         document.exitFullscreen().catch(() => {});
       }
@@ -3247,24 +3253,60 @@ const app = createApp({
         stopFeedBgSampler();
         const item = currentFeedItem.value;
         if (item) saveFeedProgress(item);
-        for (const [, el] of feedVideoEls) { try { el.pause(); } catch (_) {} }
+        stopAllFeedVideos();
       }
     });
 
+    // 全部在挂的推荐 <video> 元素（按元素本身记账）：离开推荐时的停播清扫按这份名单走。
+    // 不能只按 series_id 映射表清扫——映射一剧只存一个元素，窗口重挂/同剧重入时
+    // 卸载回调按 id 回查会暂停到同剧的新元素、把脱离文档的旧元素漏掉，
+    // 旧元素无人再能暂停，就是 1.2.1「暂停也有声、看别的剧也有声」的幽灵声音。
+    const feedLiveEls = new Set();
+
+    // 推荐流自动起播的统一闸门：用户手动暂停过的剧（userPaused 锁存）、已离开推荐
+    // 视图、或已不是当前剧，一律不许任何异步路径（兜底/静默重试/重挂载/连播）再把它
+    // play() 起来。被闸门拦下的当前剧点亮「点击播放」提示，用户点一下即解（toggleFeedPlay）。
+    function feedAutoplayBlocked(item) {
+      if (viewMode.value !== 'feed' || item !== currentFeedItem.value) return true;
+      if (item.userPaused) { item.needsTap = true; return true; }
+      return false;
+    }
+
     function registerFeedVideo(item, el) {
+      if (!item || !el) return;
+      feedLiveEls.add(el);
+      // 同一元素重复注册（ref 重入）：什么都不做——尤其不许再 play()，
+      // 否则用户刚按下的暂停会被这里撤销（test2 「不能暂停」的真因）
+      if (feedVideoEls.get(item.series_id) === el) return;
+      feedVideoEls.set(item.series_id, el);
+      if (el.readyState >= 1) layoutFeedVideo(item); // 元数据已就绪（重挂载）：立即按画面矩形布局
+      if (item.detail && el.paused && !feedAutoplayBlocked(item)) {
+        el.play().catch(() => { item.needsTap = true; });
+      }
+    }
+
+    // 卸载停的必须是闭包带来的那个元素本身：暂停它、从在挂名单摘除；
+    // 映射表里若已换成同剧的新元素，不许误停新元素、也不许停新元素在用的转码会话。
+    function unregisterFeedVideo(item, el) {
       if (!item) return;
       if (el) {
-        // 同一元素重复注册（ref 重入）：什么都不做——尤其不许再 play()，
-        // 否则用户刚按下的暂停会被这里撤销（test2 「不能暂停」的真因）
-        if (feedVideoEls.get(item.series_id) === el) return;
-        feedVideoEls.set(item.series_id, el);
-        if (el.readyState >= 1) layoutFeedVideo(item); // 元数据已就绪（重挂载）：立即按画面矩形布局
-        if (item === currentFeedItem.value && item.detail && el.paused) {
-          el.play().catch(() => { item.needsTap = true; });
-        }
-      } else {
-        const cur = feedVideoEls.get(item.series_id);
-        if (cur) { try { cur.pause(); } catch (_) {} feedVideoEls.delete(item.series_id); }
+        try { el.pause(); } catch (_) {}
+        feedLiveEls.delete(el);
+        if (feedVideoEls.get(item.series_id) === el) feedVideoEls.delete(item.series_id);
+        else if (feedVideoEls.has(item.series_id)) return; // 同剧已有新元素接班
+      }
+      if (item.bvcSession) { try { item.bvcSession.stop(); } catch (_) {} item.bvcSession = null; item.bvcFallback = null; }
+    }
+
+    // 离开推荐（切视图/切流/进剧场）统一停播：按在挂名单逐个暂停并摘除流地址——
+    // 元素就算被别处引用、脱离了文档，也不会再有声音漏出去。
+    function stopAllFeedVideos() {
+      const els = new Set([...feedLiveEls, ...feedVideoEls.values()]);
+      for (const el of els) {
+        try { el.pause(); } catch (_) {}
+        try { el.removeAttribute('src'); el.load(); } catch (_) {}
+      }
+      for (const item of feedItems.value) {
         if (item.bvcSession) { try { item.bvcSession.stop(); } catch (_) {} item.bvcSession = null; item.bvcFallback = null; }
       }
     }
@@ -3348,7 +3390,7 @@ const app = createApp({
       if (next?.vid) fetch(`/api/prefetch/${encodeURIComponent(next.vid)}?full=1&hevc=0`, { method: 'POST' }).catch(() => {});
       nextTick(() => {
         const video = feedVideoEl(item);
-        if (video && item === currentFeedItem.value) video.play().catch(() => {});
+        if (video && !feedAutoplayBlocked(item)) video.play().catch(() => {});
       });
     }
 
@@ -3368,7 +3410,7 @@ const app = createApp({
       reportClientLog('INFO', `推荐连播: 《${item.series_title}》 自动进入第 ${next.vid_index} 集`);
       nextTick(() => {
         const video = feedVideoEl(item);
-        if (video && item === currentFeedItem.value) video.play().catch(() => { item.needsTap = true; });
+        if (video && !feedAutoplayBlocked(item)) video.play().catch(() => { item.needsTap = true; });
       });
       return true;
     }
@@ -3423,12 +3465,12 @@ const app = createApp({
                 item.bvcFallbackActive = true;
                 video.src = streamUrl.replace(/([?&])mse=1(?=&|$)/, '$1mse=buffered');
                 video.load();
-                video.play().catch(() => {});
+                if (!feedAutoplayBlocked(item)) video.play().catch(() => {});
               };
               try {
                 item.bvcSession = window.Bytevc2Stream.start(video, progressiveUrl, Number(errData.duration), item.bvcFallback);
               } catch (_) { item.bvcFallback(); return; }
-              video.play().catch(() => {});
+              if (!feedAutoplayBlocked(item)) video.play().catch(() => {});
               return;
             }
             if (errData?.code === 'EMPTY_RESPONSE') { handleFeedTerminalFailure(item, '上游返回空响应（设备鉴权受限），可到菜单里生成新的设备ID后重试', '服务端空响应 EMPTY_RESPONSE'); return; }
@@ -3453,7 +3495,7 @@ const app = createApp({
       item.refreshTick++;
       nextTick(() => {
         const video = feedVideoEl(item);
-        if (video) { video.load(); if (item === currentFeedItem.value) video.play().catch(() => {}); }
+        if (video) { video.load(); if (!feedAutoplayBlocked(item)) video.play().catch(() => {}); }
       });
     }
 
@@ -3494,7 +3536,7 @@ const app = createApp({
           if (item.detail && item === currentFeedItem.value) {
             nextTick(() => {
               const video = feedVideoEl(item);
-              if (video) video.play().catch(() => { item.needsTap = true; });
+              if (video && !feedAutoplayBlocked(item)) video.play().catch(() => { item.needsTap = true; });
             });
           }
         });
@@ -3543,10 +3585,12 @@ const app = createApp({
       if (!video) return;
       if (item.error) { retryFeedItem(item); return; }
       if (video.paused) {
+        item.userPaused = false; // 用户亲手继续：解除自动起播闸门的锁存
         video.play().catch(() => {});
         item.needsTap = false;
         flashFeedIcon('play');
       } else {
+        item.userPaused = true; // 用户亲手暂停：锁存，任何异步路径都不许再自动起播本剧
         video.pause();
         flashFeedIcon('pause');
       }
