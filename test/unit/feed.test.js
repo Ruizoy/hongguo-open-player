@@ -398,7 +398,7 @@ function identityMath() {
 
 const sortedIds = state => [...feedIds(state)].sort();
 
-test('personalized ranking: in-progress first, favorite-genre ahead, finished removed', async () => {
+test('personalized ranking: in-progress boosted toward the front, favorite-genre ahead, finished removed', async () => {
   const { state } = tasteClient({
     catalog: {
       results: [
@@ -414,14 +414,15 @@ test('personalized ranking: in-progress first, favorite-genre ahead, finished re
     ],
     favorites: [{ series_id: 'fav1', episode_count: 6 }],
     details: { fav1: { tags: ['古装'] } }
-  });
+  }, { Math: identityMath() });
   await state.enterFeed();
   await flush();
-  // 画像：古装 = 收藏 3 + h2 历史 1 = 4；都市 = h1 历史 1。h1 追一半置顶（洗牌不动置顶块），
-  // h2 已看完剔除；其余 4 部按口味加权随机（顺序每次启动不同，只断言置顶与集合）
+  // 画像：古装 = 收藏 3 + h2 历史 1 = 4；都市 = h1 历史 1。h2 已看完剔除。
+  // 1.2.4：h1 追一半不再硬置顶，改走加权加分（权重 1+1+5=7），仍排在最前；
+  // 恒等随机下加权抽签退化为按权重降序（确定性断言），跨启动的首部位移由下面的洗牌统计测试覆盖。
+  // 权重：h1=7（追一半+5）、b=5（古装4）、a=2（都市1）、c=d=1 → [h1, b, a, c, d]
   const ids = feedIds(state);
-  assert.equal(ids[0], 'h1');
-  assert.deepEqual([...ids].sort(), ['a', 'b', 'c', 'd', 'h1']);
+  assert.deepEqual(ids, ['h1', 'b', 'a', 'c', 'd']);
   assert.ok(!ids.includes('h2'));
 });
 
@@ -539,9 +540,11 @@ test('personalized ranking: a drama proven finished by its detail is dropped at 
 
 // ---------- 1.2.1 每次启动洗一次牌 ----------
 
-test('shuffle: in-progress block is never shuffled and keeps its ranked order on top', async () => {
-  // p2 口味分（古装 4）高于 p1（都市 1），旧口径置顶块内序就是 [p2, p1]；
-  // hot 是非置顶里的最高口味（古装 4），也不许越过置顶块
+test('shuffle: in-progress dramas are boosted but no longer pinned — first item varies across launches', async () => {
+  // 1.2.4：删掉旧口径的追一半硬置顶块（+10000 稳定置顶导致同一部天天排第一）。
+  // p2/p1 各得 +5 加分（权重 10/7，对 hot 5、n* 1），仍明显倾向靠前，但首部每天会变。
+  // 40 次启动统计：首部至少出现 3 个不同值、追一半的在前 3 名里占比 ≥ 70%、
+  // 没有一部独占首部超过 60%。
   const build = seed => tasteClient({
     catalog: {
       results: [
@@ -558,15 +561,25 @@ test('shuffle: in-progress block is never shuffled and keeps its ranked order on
     favorites: [{ series_id: 'fav1', episode_count: 6 }],
     details: { fav1: { tags: ['古装'] } }
   }, { Math: seededMath(seed) });
-  for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
+  const trials = 40;
+  const firsts = [];
+  let pinnedTop3 = 0;
+  for (let seed = 1; seed <= trials; seed++) {
     const { state } = build(seed);
     await state.enterFeed();
     await flush();
     const ids = feedIds(state);
-    assert.deepEqual(ids.slice(0, 2), ['p2', 'p1'], `seed ${seed}: pinned block intact on top`);
-    assert.deepEqual([...ids.slice(2)].sort(), ['hot', 'n1', 'n2', 'n3'], `seed ${seed}: rest is a permutation`);
     assert.equal(new Set(ids).size, 6, `seed ${seed}: no loss, no duplication`);
+    firsts.push(ids[0]);
+    if (ids.slice(0, 3).includes('p1') || ids.slice(0, 3).includes('p2')) pinnedTop3++;
   }
+  const distinctFirsts = [...new Set(firsts)];
+  const firstCounts = {};
+  for (const f of firsts) firstCounts[f] = (firstCounts[f] || 0) + 1;
+  const maxShare = Math.max(...Object.values(firstCounts)) / trials;
+  assert.ok(distinctFirsts.length >= 3, `first varies across launches: ${distinctFirsts.join(',')} in ${trials} launches`);
+  assert.ok(pinnedTop3 / trials >= 0.7, `in-progress in top-3 in ${pinnedTop3}/${trials} launches`);
+  assert.ok(maxShare <= 0.6, `no single drama dominates the first slot (max share ${maxShare})`);
 });
 
 test('shuffle: same seed reproduces the launch order, different seeds reshuffle', async () => {
@@ -861,6 +874,22 @@ test('index.html and app.css carry the renamed feed below the resident header wi
   assert.ok(js.includes('function toggleFeedFullscreen()'), 'fullscreen toggle behavior kept in app.js after the button removal');
   assert.ok(js.includes('function exitFeed()'), 'exit behavior kept in app.js after the button removal');
   assert.ok(/\.feed-video\s*\{[^}]*object-fit:\s*contain/.test(css), 'foreground video keeps contain inside its laid-out box');
+});
+
+// 1.2.4：推荐流视频盖住顶栏菜单——.feed-view 的 z-index（200）高过顶栏（100），
+// 顶栏里的汉堡下拉菜单与搜索历史活在顶栏的层叠上下文里，向下展开时落在视频底下、点不到。
+// 修法：feed-view 降到 90，与剧场视图（.theater-view）同口径，顶栏仍在视频之上，
+// toast（300）与各弹窗（100/105/2000）不受影响。
+test('feed view sits below the resident header so header dropdowns stay clickable over the video', () => {
+  const css = fs.readFileSync(path.resolve(__dirname, '../../src/client/css/app.css'), 'utf8');
+  const zOf = sel => {
+    const m = css.match(new RegExp(sel.replace('.', '\\.') + '\\s*\\{[^}]*z-index:\\s*(\\d+)'));
+    return m ? Number(m[1]) : null;
+  };
+  assert.equal(zOf('.feed-view'), 90, 'feed view matches the theater view stacking (90)');
+  assert.equal(zOf('.app-header'), 100, 'header keeps its stacking (100)');
+  assert.ok(zOf('.app-header') > zOf('.feed-view'), 'header must sit above the feed view or its dropdowns render under the video');
+  assert.equal(zOf('.theater-view'), 90, 'theater view unchanged at 90');
 });
 
 test('feed pause survives a Vue ref re-entry: re-registering the same element never replays it', async () => {

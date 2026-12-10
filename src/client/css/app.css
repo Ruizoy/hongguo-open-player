@@ -3476,7 +3476,11 @@ html.platform-win .app-header { padding-right: 160px; }
   width: 100vw;
   height: calc(100vh - 60px);
   background: #060709;
-  z-index: 200;
+  /* 1.2.4：层叠与剧场视图（.theater-view）同口径用 90，必须低于顶栏（.app-header z-index 100）。
+     此前是 200，高过顶栏的层叠上下文，顶栏里的汉堡下拉菜单（.header-dropdown-menu）
+     与搜索历史（.search-history）向下展开时会落到推荐流视频底下、点不到。
+     90 仍高于无定位的目录内容（照常盖住身后页面），toast（300）与各弹窗（100/105/2000）不受影响。 */
+  z-index: 90;
 }
 /* test4：舞台不再是滚动容器——滑块绝对定位堆叠，切换只动 transform（合成层动画）。
    没有滚动就没有滚动条、没有 snap 对齐误差，静止时滑块与舞台严丝合缝不露边 */

@@ -2614,13 +2614,18 @@ const app = createApp({
 
     // ===== 推荐流本地个性化（1.2.0-test2）：只用本机现成数据，不依赖任何上游推荐接口 =====
     // 口味画像 = 观影历史（权重 1）+ 收藏（权重 3）的题材/标签频次（标签来自目录结果与详情）；
-    // 已看完的剧剔除出流、追一半的剧加权置顶（进流后本就按 saved_progress 续播）；
+    // 已看完的剧剔除出流、追一半的剧加权靠前（进流后本就按 saved_progress 续播）；
     // 历史+收藏不足 FEED_COLD_MIN 条视为冷启动：不剔除、不按口味排，仅对热门池纯洗牌。
-    // 1.2.1：池子初始化时洗一次牌（每次启动顺序不同）；追一半的置顶块不参与洗牌。
+    // 1.2.1：池子初始化时洗一次牌（每次启动顺序不同）。
+    // 1.2.4：追一半的不再硬置顶（旧口径 +10000 稳定置顶、置顶块不参与洗牌，
+    // 同一部天天排第一）；改走加权随机里的适度加分，仍倾向靠前，但首部每天会变。
     const FEED_INIT_PAGES = 3;   // 首屏预拉页数：先把候选池做大，再在池上重排
     const FEED_INIT_POOL = 30;   // 首屏候选池目标（达到即停，不必拉满 FEED_INIT_PAGES 页）
     const FEED_MIN_POOL = 5;     // 剔除看完后池子低于此数时，按目录原序回补看完的剧至此数
     const FEED_COLD_MIN = 3;     // 冷启动阈值（历史+收藏条数）
+    // 1.2.4：追一半的剧不再硬置顶（旧口径 +10000 稳定置顶导致同一部天天钉在第一位）。
+    // 改为加权随机里的适度加分：仍明显倾向靠前，但首部每天会变。
+    const FEED_IN_PROGRESS_BOOST = 5; // 追一半的加权分（与口味分同量级，不压过随机性）
     const FEED_SILENT_RETRIES = 2; // 终局失败先静默重建流重试的次数（偶发失败在这一层救回，不出错误卡）
     const feedTaste = {
       ready: false,
@@ -2777,19 +2782,28 @@ const app = createApp({
       return arr;
     }
 
-    // 加权随机排序（Efraimidis–Spirakis 不放回采样）：key = U^(1/w)，w = 1 + 口味分。
-    // 口味越高的越倾向于靠前，但每次调用顺序都不同；同权重时退化为均匀洗牌
+    // 加权随机排序（Efraimidis–Spirakis 不放回采样）：key = U^(1/w)，
+    // w = 1 + 口味分 + 追一半加分。口味越高的越倾向于靠前，但每次调用顺序都不同；
+    // 追一半的得 FEED_IN_PROGRESS_BOOST 加分（仍明显靠前，但不再钉死第一位）；
+    // 同权重时退化为均匀洗牌
+    function feedShuffleWeight(item) {
+      return 1 + Math.max(0, feedTagScore(item))
+        + (feedTaste.inProgressIds.has(String(item.series_id)) ? FEED_IN_PROGRESS_BOOST : 0);
+    }
+
     function weightedShuffleFeedItems(items) {
       return items
-        .map(item => ({ item, key: Math.pow(Math.random(), 1 / (1 + Math.max(0, feedTagScore(item)))) }))
+        .map(item => ({ item, key: Math.pow(Math.random(), 1 / feedShuffleWeight(item)) }))
         .sort((a, b) => b.key - a.key)
         .map(entry => entry.item);
     }
 
     // 候选池初始化排序（每次启动、每条流只在 initFeed 里发生一次）：
-    // 看完的剔除（池子不足 FEED_MIN_POOL 时按原序回补到该数）、追一半的置顶且相对
-    // 顺序不变（按分数稳定降序，与旧口径一致，绝不参与洗牌）、其余按口味分加权随机
-    // 重排——口味高的倾向于靠前，但每次打开顺序不同；冷启动对热门池纯洗牌（不剔除）
+    // 看完的剔除（池子不足 FEED_MIN_POOL 时按原序回补到该数）、其余整池一次加权随机
+    // 重排——口味高的与追一半的倾向于靠前，但每次打开顺序不同、首部会变；
+    // 冷启动对热门池纯洗牌（不剔除）。
+    // 1.2.4 改动：删掉旧口径的追一半硬置顶块（+10000 稳定置顶、绝不参与洗牌，
+    // 同一部天天排第一正是 Rui 反馈的 bug）；追一半的改走上面的加权加分。
     function rankFeedCandidates(items) {
       if (!feedTaste.ready) return items;
       if (feedTaste.cold) return shuffleFeedItems(items);
@@ -2799,10 +2813,7 @@ const app = createApp({
         (feedTaste.finishedIds.has(String(item.series_id)) ? finished : kept).push(item);
       }
       for (const item of kept) item.feedScore = scoreFeedItem(item);
-      const pinned = kept.filter(item => feedTaste.inProgressIds.has(String(item.series_id)));
-      const rest = kept.filter(item => !feedTaste.inProgressIds.has(String(item.series_id)));
-      pinned.sort((a, b) => b.feedScore - a.feedScore);
-      const pool = [...pinned, ...weightedShuffleFeedItems(rest)];
+      const pool = weightedShuffleFeedItems(kept);
       if (pool.length < FEED_MIN_POOL) pool.push(...finished.slice(0, FEED_MIN_POOL - pool.length));
       return pool;
     }
