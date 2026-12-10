@@ -7,7 +7,7 @@
  * 接口未公开，字段或可用性可能变化：调用方应保留页面嗅探作为兜底。
  */
 const axios = require('axios');
-const { matchesSearchKeyword } = require('./search-relevance');
+const { searchMatchTier } = require('./search-relevance');
 
 const SITE_ORIGIN = 'https://hongguoduanju.com';
 const SEARCH_ENDPOINT = `${SITE_ORIGIN}/api/search/result`;
@@ -96,6 +96,7 @@ function parseSearchResponse(payload, { keyword = '' } = {}) {
     throw new HongguoSearchError('搜索返回异常数据', 'format', { fallback: true });
   }
   const results = [];
+  const tiers = [];
   let recognizedCount = 0;
   const seen = new Set();
   for (const item of payload.searchList) {
@@ -107,8 +108,10 @@ function parseSearchResponse(payload, { keyword = '' } = {}) {
     if (!/^\d{6,}$/.test(seriesId) || !title || seen.has(seriesId)) continue;
     seen.add(seriesId);
     recognizedCount++;
-    if (!matchesSearchKeyword(keyword, title, item?.name, video?.series_intro,
-      video?.tags, video?.category_list, video?.celebrities)) continue;
+    const tier = searchMatchTier(keyword, title, item?.name, video?.series_intro,
+      video?.tags, video?.category_list, video?.celebrities);
+    if (!tier) continue;
+    tiers.push(tier);
     results.push({
       series_id: seriesId,
       series_title: title,
@@ -123,15 +126,18 @@ function parseSearchResponse(payload, { keyword = '' } = {}) {
   if (!recognizedCount && payload.searchList.length > 0) {
     throw new HongguoSearchError('搜索返回的条目无法识别', 'format', { fallback: true });
   }
+  // 精确命中排前面，模糊命中排后面；同档内保持上游原序（sort 是稳定的）。
+  const order = results.map((_, i) => i).sort((a, b) => tiers[b] - tiers[a]);
+  const sorted = order.map(i => results[i]);
   const total = Number(payload.totalCount);
   const totalPages = Number(payload.totalPages);
   const page = Number(payload.pageNum);
-  if (!results.length) {
+  if (!sorted.length) {
     return { results: [], total: 0, totalPages: 0, page: page >= 1 ? page : 1, hasMore: false };
   }
   return {
-    results,
-    total: Number.isFinite(total) && total >= 0 ? total : results.length,
+    results: sorted,
+    total: Number.isFinite(total) && total >= 0 ? total : sorted.length,
     totalPages: Number.isFinite(totalPages) && totalPages >= 0 ? totalPages : 0,
     page: Number.isFinite(page) && page >= 1 ? page : 1,
     hasMore: payload.hasMore === true,

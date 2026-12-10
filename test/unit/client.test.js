@@ -1537,6 +1537,7 @@ test('fetchRelatedSeasons retrieves all seasons, deduplicates and sorts ascendin
 test('selectSeason switches active drama in theater, closes modal and resets sidebar tab', async () => {
   let theaterOpenedWith = null;
   const state = client(async (url) => {
+    if (url.includes('/seasons')) return response({ results: [] });
     if (url.startsWith('/api/series/')) {
       const id = url.split('/').pop();
       theaterOpenedWith = id;

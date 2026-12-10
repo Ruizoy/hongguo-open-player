@@ -74,6 +74,43 @@ test('search relevance normalizes width and case and does not match unrelated ID
   assert.equal(web.parseSearchResponse(payload, { keyword: 'zzzxqv987654321' }).results.length, 0);
 });
 
+test('fuzzy search: a one-character typo still finds the drama, unrelated stays out', () => {
+  const payload = { searchList: [
+    webDrama('123456', '离婚以后'),
+    webDrama('123457', '无关的推荐'),
+    webDrama('123458', '都市生活'),
+  ], totalCount: 3, pageNum: 1, hasMore: false };
+  const result = web.parseSearchResponse(payload, { keyword: '离昏以后' });
+  assert.deepEqual(result.results.map(item => item.series_id), ['123456']);
+});
+
+test('fuzzy search: exact matches rank before fuzzy matches, upstream order kept within a tier', () => {
+  const payload = { searchList: [
+    webDrama('123457', '离异以后'),
+    webDrama('123456', '离婚以后'),
+    webDrama('123458', '离昏以后'),
+    webDrama('123459', '无关的推荐'),
+  ], totalCount: 4, pageNum: 1, hasMore: false };
+  const result = web.parseSearchResponse(payload, { keyword: '离婚' });
+  // 123456 精确命中排第一；123457（离异，1 字之差）与 123458（离昏，
+  // 与关键词差 1 字）同为模糊档，排后面且保持上游相对顺序
+  assert.deepEqual(result.results.map(item => item.series_id), ['123456', '123457', '123458']);
+  const appPayload = { search_tabs: [{ tab_type: 11, has_more: false, data: [
+    { video_data: [{ series_id: '123457', title: '离异以后' }] },
+    { video_data: [{ series_id: '123456', title: '离婚以后' }] },
+  ] }] };
+  const appResult = app.parseSearchPayload(appPayload, { keyword: '离婚' });
+  assert.deepEqual(appResult.results.map(item => item.series_id), ['123456', '123457']);
+});
+
+test('fuzzy search: a typo that matches nothing still returns empty, never popular fillers', () => {
+  const payload = { searchList: [
+    webDrama('123456', '离婚以后'),
+    webDrama('123457', '都市生活'),
+  ], totalCount: 2, pageNum: 1, hasMore: false };
+  assert.deepEqual(web.parseSearchResponse(payload, { keyword: '外星人攻打地球' }).results, []);
+});
+
 test('search forwards page options and preserves App pagination cursor', async t => {
   const originalWeb = web.searchHongguo, originalApp = app.searchApp;
   t.after(() => { web.searchHongguo = originalWeb; app.searchApp = originalApp; });

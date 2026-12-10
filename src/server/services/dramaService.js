@@ -60,6 +60,65 @@ class DramaService {
   }
 
   /**
+   * 取某系列的全部季：官网搜索（主源，通常已含全部季）+ App 搜索的“系列剧”
+   * 单元（补源；官网搜索失败回退到 App 搜索时主结果只有当前 1 季，系列组
+   * 单元里才有其他季）。两路各取各的，任一路失败不影响另一路；合并后按
+   * series_id 去重。调用方（客户端）再按基础标题匹配、按季号排序。
+   * webSearch / appGroup 为依赖注入（默认走真实上游；测试与探针可替 stub）。
+   */
+  async getSeriesSeasons(seriesId, baseTitle, { webSearch, appGroup } = {}) {
+    const sid = String(seriesId || '').trim();
+    const kw = String(baseTitle || '').trim().slice(0, 80);
+    if (!/^\d{1,30}$/.test(sid) || !kw) return { results: [], sources: { web: 0, app: 0 } };
+    const webFn = typeof webSearch === 'function'
+      ? webSearch : (k, opts) => hgSearch.searchHongguo(k, opts);
+    const appFn = typeof appGroup === 'function'
+      ? appGroup : (k) => hgAppSearch.fetchSeriesGroup(k);
+    const merged = new Map();
+    let webCount = 0, appCount = 0;
+    try {
+      const res1 = await webFn(kw, { page: 1 });
+      let list = Array.isArray(res1?.results) ? [...res1.results] : [];
+      if (res1?.hasMore && list.length >= 5) {
+        try {
+          const res2 = await webFn(kw, { page: 2 });
+          if (Array.isArray(res2?.results)) list = list.concat(res2.results);
+        } catch (_) {}
+      }
+      for (const item of list) {
+        if (!item?.series_id || merged.has(String(item.series_id))) continue;
+        merged.set(String(item.series_id), {
+          series_id: String(item.series_id),
+          series_title: item.series_title || '',
+          cover: item.cover || '',
+          episode_count: Number(item.episode_count ?? item.total ?? 0) || 0,
+          total: Number(item.total ?? item.episode_count ?? 0) || 0,
+        });
+      }
+      webCount = merged.size;
+    } catch (e) {
+      logger.warn('DramaService', `系列各季官网搜索失败 series=${sid}: ${e.message}`);
+    }
+    try {
+      const group = await appFn(kw);
+      for (const item of Array.isArray(group) ? group : []) {
+        if (!item?.series_id || merged.has(String(item.series_id))) continue;
+        merged.set(String(item.series_id), {
+          series_id: String(item.series_id),
+          series_title: item.series_title || '',
+          cover: item.cover || '',
+          episode_count: Number(item.episode_count ?? 0) || 0,
+          total: Number(item.episode_count ?? 0) || 0,
+        });
+      }
+      appCount = merged.size - webCount;
+    } catch (e) {
+      logger.warn('DramaService', `系列各季 App 系列组失败 series=${sid}: ${e.message}`);
+    }
+    return { results: [...merged.values()], sources: { web: webCount, app: appCount } };
+  }
+
+  /**
    * 浏览剧场列表/分类
    */
   async catalog(options = {}) {

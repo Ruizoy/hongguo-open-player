@@ -224,6 +224,23 @@ app.get('/api/search', async (req, res) => {
 });
 
 /**
+ * 3a. 获取某系列的全部季（官网搜索 + App 系列组双源合并）
+ */
+app.get('/api/series/:seriesId/seasons', async (req, res) => {
+  try {
+    const { seriesId } = req.params;
+    const baseTitle = String(req.query.baseTitle || '').trim();
+    if (!/^\d{1,30}$/.test(String(seriesId || '')) || !baseTitle) {
+      return res.status(400).json({ error: '参数无效' });
+    }
+    const data = await dramaService.getSeriesSeasons(seriesId, baseTitle);
+    res.json(data);
+  } catch (err) {
+    sendApiError(res, err);
+  }
+});
+
+/**
  * 3. 获取剧集详情及全部分集列表
  */
 app.get('/api/series/:seriesId', async (req, res) => {

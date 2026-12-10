@@ -1380,8 +1380,8 @@ const app = createApp({
         seenIds.add(currentItem.series_id);
         result.push(currentItem);
 
-        for (const item of list) {
-          if (!item || !item.series_id || seenIds.has(item.series_id)) continue;
+        const addSeasonCandidate = (item) => {
+          if (!item || !item.series_id || seenIds.has(item.series_id)) return;
           const parsed = parseSeasonInfo(item.series_title);
           const itemNormBase = normalizeBaseTitle(parsed.baseTitle);
 
@@ -1399,15 +1399,43 @@ const app = createApp({
               isExplicit: parsed.isExplicit
             });
           }
-        }
+        };
 
         // 必须严格按季升序排好序: 1, 2, 3, ..., N
-        result.sort((a, b) => {
-          if (a.seasonNum !== b.seasonNum) return a.seasonNum - b.seasonNum;
-          if (a.isExplicit && !b.isExplicit) return -1;
-          if (!a.isExplicit && b.isExplicit) return 1;
-          return (b.total || 0) - (a.total || 0);
-        });
+        const sortSeasons = () => {
+          result.sort((a, b) => {
+            if (a.seasonNum !== b.seasonNum) return a.seasonNum - b.seasonNum;
+            if (a.isExplicit && !b.isExplicit) return -1;
+            if (!a.isExplicit && b.isExplicit) return 1;
+            return (b.total || 0) - (a.total || 0);
+          });
+        };
+
+        for (const item of list) addSeasonCandidate(item);
+
+        // 搜索拼接只找到 ≤1 季时（通常是官网搜索失败、回退到 App 搜索，
+        // App 主结果只有当前 1 季），再用系列组接口补全：App 搜索的
+        // “系列剧”单元里有同系列各季的完整卡片。已找到多季时不额外请求。
+        if (result.length <= 1) {
+          try {
+            const extra = await fetch(`/api/series/${encodeURIComponent(series.series_id)}/seasons?baseTitle=${encodeURIComponent(baseTitle)}`).then(r => r.json());
+            if (requestId === currentSeasonsRequest && Array.isArray(extra?.results)) {
+              for (const item of extra.results) {
+                addSeasonCandidate({
+                  series_id: item.series_id,
+                  series_title: item.series_title,
+                  cover: item.cover,
+                  total: item.episode_count ?? item.total,
+                  social_info: item.social_info,
+                  tags: item.tags
+                });
+              }
+            }
+          } catch (_) {}
+        }
+        if (requestId !== currentSeasonsRequest) return;
+
+        sortSeasons();
 
         seasonsCache.set(baseTitle, result);
         relatedSeasons.value = result;
