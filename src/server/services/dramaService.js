@@ -5,7 +5,25 @@ const hgAppSearch = require('../native/hongguo-app-search');
 const hgCatalog = require('../native/hongguo-app-catalog');
 const hgActor = require('../native/hongguo-actor');
 const appSource = require('../native/app-source');
+const { displayCoverUrl } = require('../native/cover-url');
 const logger = require('./logger');
+
+const WEB_RETRY_DELAY_MS = 500;
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// 官网搜索偶发 502（实测约 1/3 的调用），searchHongguo 内部只重试 1 次，
+// 两次都 502 就会直接回退到 App 搜索——第 5 季这类只在官网源里的内容就
+// 彻底丢了。这里在外层再补 1 次（退避 500ms）：502 失败很快，重试成本低；
+// 两次外层调用各含 1 次内部重试，连续 4 次失败才真正回退。
+async function searchWebWithRetry(webFn, keyword, options) {
+  try {
+    return await webFn(keyword, options);
+  } catch (e) {
+    logger.warn('DramaService', `官网搜索失败，重试 1 次 keyword="${keyword}": ${e.message}`);
+    await delay(WEB_RETRY_DELAY_MS);
+    return webFn(keyword, options);
+  }
+}
 
 class DramaService {
   constructor() {
@@ -31,7 +49,8 @@ class DramaService {
     const t0 = Date.now();
     logger.info('DramaService', `开始搜索短剧 keyword="${cleanKw}", page=${page}`);
     try {
-      const res = await hgSearch.searchHongguo(cleanKw, { page });
+      const res = await searchWebWithRetry(
+        (k, opts) => hgSearch.searchHongguo(k, opts), cleanKw, { page });
       if (res && Array.isArray(res.results) && res.success !== false) {
         logger.info('DramaService', `Web端搜索成功 keyword="${cleanKw}": 返回 ${res.results.length} 部短剧, 耗时 ${Date.now() - t0}ms`);
         return res;
@@ -77,7 +96,7 @@ class DramaService {
     const merged = new Map();
     let webCount = 0, appCount = 0;
     try {
-      const res1 = await webFn(kw, { page: 1 });
+      const res1 = await searchWebWithRetry(webFn, kw, { page: 1 });
       let list = Array.isArray(res1?.results) ? [...res1.results] : [];
       if (res1?.hasMore && list.length >= 5) {
         try {
@@ -90,7 +109,7 @@ class DramaService {
         merged.set(String(item.series_id), {
           series_id: String(item.series_id),
           series_title: item.series_title || '',
-          cover: item.cover || '',
+          cover: displayCoverUrl(item.cover || ''),
           episode_count: Number(item.episode_count ?? item.total ?? 0) || 0,
           total: Number(item.total ?? item.episode_count ?? 0) || 0,
         });
@@ -106,7 +125,7 @@ class DramaService {
         merged.set(String(item.series_id), {
           series_id: String(item.series_id),
           series_title: item.series_title || '',
-          cover: item.cover || '',
+          cover: displayCoverUrl(item.cover || ''),
           episode_count: Number(item.episode_count ?? 0) || 0,
           total: Number(item.episode_count ?? 0) || 0,
         });
@@ -114,6 +133,12 @@ class DramaService {
       appCount = merged.size - webCount;
     } catch (e) {
       logger.warn('DramaService', `系列各季 App 系列组失败 series=${sid}: ${e.message}`);
+    }
+    // 同系列封面兜底：个别季拿不到封面时，用同系列已有的第一张封面顶上，
+    // 不要留空白（各季海报本来就是同一套主视觉）。
+    const fallbackCover = [...merged.values()].map(v => v.cover).find(Boolean) || '';
+    if (fallbackCover) {
+      for (const item of merged.values()) if (!item.cover) item.cover = fallbackCover;
     }
     return { results: [...merged.values()], sources: { web: webCount, app: appCount } };
   }

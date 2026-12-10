@@ -8,6 +8,7 @@
  */
 const axios = require('axios');
 const { searchMatchTier } = require('./search-relevance');
+const { displayCoverUrl } = require('./cover-url');
 
 const SITE_ORIGIN = 'https://hongguoduanju.com';
 const SEARCH_ENDPOINT = `${SITE_ORIGIN}/api/search/result`;
@@ -50,11 +51,6 @@ function cleanText(value) {
     .replace(/&#0?39;/g, "'")
     .replace(/&amp;/g, '&')
     .trim();
-}
-
-function safeCover(value) {
-  const url = cleanUrl(value);
-  return /^https?:\/\//i.test(url) ? url : '';
 }
 
 function episodeCountOf(video) {
@@ -115,7 +111,7 @@ function parseSearchResponse(payload, { keyword = '' } = {}) {
     results.push({
       series_id: seriesId,
       series_title: title,
-      cover: safeCover(video?.series_cover || video?.cover || ''),
+      cover: displayCoverUrl(cleanUrl(video?.series_cover || video?.cover || '')),
       episode_count: episodeCountOf(video),
       tags: tagsOf(video),
       description: cleanText(video?.series_intro || ''),

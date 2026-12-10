@@ -109,3 +109,56 @@ test('getSeriesSeasons: web page 2 is fetched when page 1 hasMore and at least 5
   assert.deepEqual(pages, [1, 2]);
   assert.equal(out.results.length, 6);
 });
+
+const HEIC = id => `https://p3-reading-sign.fqnovelpic.com/novel-pic/moshi-${id}~tplv-81nmtwyey9.heic`;
+const JPEG = id => `https://p3-novel.byteimg.com/novel-pic/moshi-${id}~tplv-shrink:640:0.image`;
+
+test('series group: HEIC covers convert to the JPEG variant', () => {
+  const payload = appPayloadWithGroup();
+  payload.search_tabs[0].data[1].lynx_data = JSON.stringify({ cell_data: [
+    { video_data: [{ series_id: '7709389565676506136', title: '末世降临我以长刀斩神魔!第二季', episode_cnt: 243, cover: HEIC('s2') }] },
+    { video_data: [{ series_id: '7711920984193780760', title: '末世降临我以长刀斩神魔！第三季', episode_cnt: 334, cover: 'https://example.com/s3.jpg' }] },
+  ] });
+  const seasons = app.parseSeriesGroup(payload, { keyword: '末世降临我以长刀斩神魔' });
+  assert.deepEqual(seasons.map(s => s.cover), [JPEG('s2'), 'https://example.com/s3.jpg']);
+});
+
+test('getSeriesSeasons: website retries once on transient failure, season 5 survives a 502', async () => {
+  const service = new Service();
+  const five = [
+    S('7704618397866150936', '末世降临我以长刀斩神魔!', 269),
+    S('7709389565676506136', '末世降临我以长刀斩神魔!第二季', 243),
+    S('7711920984193780760', '末世降临我以长刀斩神魔！第三季', 334),
+    S('7713906109680995352', '末世降临我以长刀斩神魔！第四季', 242),
+    S('7715389695324064792', '末世降临我以长刀斩神魔！第五季', 285),
+  ];
+  let calls = 0;
+  const flakyWeb = async () => { calls++; if (calls === 1) throw new Error('HTTP 502'); return { results: five, hasMore: false }; };
+  const out = await service.getSeriesSeasons('7704618397866150936', '末世降临我以长刀斩神魔!', {
+    webSearch: flakyWeb, appGroup: async () => [],
+  });
+  assert.equal(calls, 2);
+  assert.deepEqual(out.results.map(r => r.series_id), five.map(s => s.series_id));
+  // 两次都 502：官网源丢了，只剩 App 系列组（第 2~4 季）——第 5 季只在官网源里，
+  // 官网持续不可用时确实找不回来，这里只保证不崩、其余季都在。
+  const dead = await service.getSeriesSeasons('7704618397866150936', '末世降临我以长刀斩神魔!', {
+    webSearch: async () => { throw new Error('HTTP 502'); },
+    appGroup: async () => five.slice(1, 4),
+  });
+  assert.deepEqual(dead.results.map(r => r.series_id), [
+    '7709389565676506136', '7711920984193780760', '7713906109680995352',
+  ]);
+});
+
+test('getSeriesSeasons: covers convert to JPEG and empty covers fall back to a sibling season', async () => {
+  const service = new Service();
+  const web = async () => ({ results: [
+    { series_id: '7704618397866150936', series_title: '末世降临我以长刀斩神魔!', cover: HEIC('s1'), episode_count: 269 },
+  ], hasMore: false });
+  const appGroup = async () => [
+    { series_id: '7709389565676506136', series_title: '末世降临我以长刀斩神魔!第二季', cover: '', episode_count: 243 },
+    { series_id: '7711920984193780760', series_title: '末世降临我以长刀斩神魔！第三季', cover: HEIC('s3'), episode_count: 334 },
+  ];
+  const out = await service.getSeriesSeasons('7704618397866150936', '末世降临我以长刀斩神魔!', { webSearch: web, appGroup });
+  assert.deepEqual(out.results.map(r => r.cover), [JPEG('s1'), JPEG('s1'), JPEG('s3')]);
+});

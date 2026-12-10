@@ -1534,6 +1534,63 @@ test('fetchRelatedSeasons retrieves all seasons, deduplicates and sorts ascendin
   }
 });
 
+test('fetchRelatedSeasons always merges the seasons endpoint, even when the splice already found 2', async () => {
+  // 复现 Rui 在 1.2.5 上的实测：当前在播第 3 季，搜索拼接只拿到第 1 季
+  // （官网搜索 502 回退到 App，主结果只有 1 季），拼接 = 当前季 + 第 1 季
+  // = 2 季，1.2.5 的“≤1 才补全”一次都没调，弹窗永远只有 2 季。
+  const state = client(async (url) => {
+    if (url.startsWith('/api/search')) {
+      return response({ results: [
+        { series_id: '7704618397866150936', series_title: '末世降临我以长刀斩神魔!', total: 269, cover: 'https://example.com/s1.jpg' },
+      ], hasMore: false });
+    }
+    if (url.includes('/seasons')) {
+      return response({ results: [
+        { series_id: '7709389565676506136', series_title: '末世降临我以长刀斩神魔!第二季', episode_count: 243, cover: 'https://example.com/s2.jpg' },
+        { series_id: '7713906109680995352', series_title: '末世降临我以长刀斩神魔！第四季', episode_count: 242, cover: 'https://example.com/s4.jpg' },
+        { series_id: '7715389695324064792', series_title: '末世降临我以长刀斩神魔！第五季', episode_count: 285, cover: 'https://example.com/s5.jpg' },
+      ] });
+    }
+    return response({});
+  });
+
+  await state.fetchRelatedSeasons({
+    series_id: '7711920984193780760', series_title: '末世降临我以长刀斩神魔！第三季',
+    cover: 'https://example.com/s3.jpg', total: 334,
+  });
+
+  assert.equal(state.relatedSeasons.value.length, 5);
+  for (let i = 0; i < 5; i++) {
+    assert.equal(state.relatedSeasons.value[i].seasonNum, i + 1);
+  }
+});
+
+test('fetchRelatedSeasons fills empty season covers from a sibling season', async () => {
+  const state = client(async (url) => {
+    if (url.startsWith('/api/search')) {
+      return response({ results: [
+        { series_id: '7704618397866150936', series_title: '末世降临我以长刀斩神魔!', total: 269, cover: '' },
+      ], hasMore: false });
+    }
+    if (url.includes('/seasons')) {
+      return response({ results: [
+        { series_id: '7709389565676506136', series_title: '末世降临我以长刀斩神魔!第二季', episode_count: 243, cover: '' },
+      ] });
+    }
+    return response({});
+  });
+
+  await state.fetchRelatedSeasons({
+    series_id: '7711920984193780760', series_title: '末世降临我以长刀斩神魔！第三季',
+    cover: 'https://example.com/s3.jpg', total: 334,
+  });
+
+  assert.equal(state.relatedSeasons.value.length, 3);
+  for (const season of state.relatedSeasons.value) {
+    assert.equal(season.cover, 'https://example.com/s3.jpg');
+  }
+});
+
 test('selectSeason switches active drama in theater, closes modal and resets sidebar tab', async () => {
   let theaterOpenedWith = null;
   const state = client(async (url) => {

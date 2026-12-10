@@ -139,3 +139,45 @@ test('catalog preserves terminal empty pages and never substitutes another categ
   catalog.browseList = async () => ({ success: false, error: 'upstream unavailable' });
   await assert.rejects(service.catalog({ category: 'comic-drama' }), /所选分类/);
 });
+
+test('HEIC covers convert to the JPEG variant in both search paths', () => {
+  const heic = 'https://p3-reading-sign.fqnovelpic.com/novel-pic/moshi-s1~tplv-81nmtwyey9.heic';
+  const jpeg = 'https://p3-novel.byteimg.com/novel-pic/moshi-s1~tplv-shrink:640:0.image';
+  const webResult = web.parseSearchResponse({ searchList: [
+    webDrama('7704618397866150936', '末世降临我以长刀斩神魔!', { series_cover: heic, episode_cnt: 269 }),
+  ], totalCount: 1, pageNum: 1, hasMore: false }, { keyword: '末世降临' });
+  assert.equal(webResult.results[0].cover, jpeg);
+  const appResult = app.parseSearchPayload({ search_tabs: [{ tab_type: 11, has_more: false, data: [
+    { video_data: [{ series_id: '7704618397866150936', title: '末世降临我以长刀斩神魔!', cover: heic, episode_cnt: 269 }] },
+  ] }] }, { keyword: '末世降临' });
+  assert.equal(appResult.results[0].cover, jpeg);
+  // 封面字段带转义斜杠时同样转换（官网返回常含 \/ 转义）
+  const escaped = web.parseSearchResponse({ searchList: [
+    webDrama('7704618397866150936', '末世降临我以长刀斩神魔!', { series_cover: 'https:\\/\\/p3-reading-sign.fqnovelpic.com\\/novel-pic\\/moshi-s1~tplv-81nmtwyey9.heic', episode_cnt: 269 }),
+  ], totalCount: 1, pageNum: 1, hasMore: false }, { keyword: '末世降临' });
+  assert.equal(escaped.results[0].cover, jpeg);
+});
+
+test('service.search retries the website once on transient failure before App fallback', async t => {
+  const originalWeb = web.searchHongguo, originalApp = app.searchApp;
+  t.after(() => { web.searchHongguo = originalWeb; app.searchApp = originalApp; web.clearSearchCache(); });
+  web.clearSearchCache();
+  const service = new Service();
+  let webCalls = 0, appCalls = 0;
+  const webOk = { success: true, results: [{ series_id: '7704618397866150936', series_title: '末世降临我以长刀斩神魔!' }], page: 1, hasMore: false };
+  app.searchApp = async () => { appCalls++; return { results: [], page: 1, hasMore: false }; };
+  // 第 1 次 502、第 2 次成功：重试命中，不走 App
+  web.searchHongguo = async () => { webCalls++; if (webCalls === 1) throw new Error('HTTP 502'); return webOk; };
+  const retried = await service.search('末世降临我以长刀斩神魔');
+  assert.deepEqual(retried.results.map(r => r.series_id), ['7704618397866150936']);
+  assert.equal(webCalls, 2);
+  assert.equal(appCalls, 0);
+  // 两次都失败：才回退到 App
+  webCalls = 0; appCalls = 0;
+  web.searchHongguo = async () => { webCalls++; throw new Error('HTTP 502'); };
+  app.searchApp = async () => { appCalls++; return { results: [{ series_id: '7704618397866150936' }], page: 1, hasMore: false }; };
+  const fallback = await service.search('末世降临我以长刀斩神魔');
+  assert.deepEqual(fallback.results.map(r => r.series_id), ['7704618397866150936']);
+  assert.equal(webCalls, 2);
+  assert.equal(appCalls, 1);
+});

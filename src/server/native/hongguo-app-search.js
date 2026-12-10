@@ -2,6 +2,7 @@
 const { signedSearchRequest, parseSearchInteger, requestJson } = require('./app-source');
 const { getPlaybackDevice } = require('./playback-device');
 const { searchMatchTier } = require('./search-relevance');
+const { displayCoverUrl } = require('./cover-url');
 
 const SEARCH_TAB = 11;
 const DEFAULT_TIMEOUT_MS = 8000;
@@ -62,7 +63,7 @@ function parseSearchPayload(payload, { page = 1, keyword = '' } = {}) {
     scored.push({ tier, item: {
       series_id: seriesId,
       series_title: title,
-      cover: appCover(video?.cover),
+      cover: displayCoverUrl(video?.cover),
       episode_count: Number(video?.episode_cnt ?? video?.episode_count ?? 0) || 0,
       description: cleanTitle(video?.series_intro || video?.video_desc || cell?.series_intro || ''),
       source: 'hongguo',
@@ -135,7 +136,7 @@ function parseSeriesGroup(payload, { keyword = '' } = {}) {
       seasons.push({
         series_id: seriesId,
         series_title: title,
-        cover: appCover(video?.cover),
+        cover: displayCoverUrl(video?.cover),
         episode_count: Number(video?.episode_cnt ?? video?.episode_count ?? 0) || 0,
         description: cleanTitle(video?.series_intro || video?.video_desc || ''),
       });

@@ -1413,29 +1413,34 @@ const app = createApp({
 
         for (const item of list) addSeasonCandidate(item);
 
-        // 搜索拼接只找到 ≤1 季时（通常是官网搜索失败、回退到 App 搜索，
-        // App 主结果只有当前 1 季），再用系列组接口补全：App 搜索的
-        // “系列剧”单元里有同系列各季的完整卡片。已找到多季时不额外请求。
-        if (result.length <= 1) {
-          try {
-            const extra = await fetch(`/api/series/${encodeURIComponent(series.series_id)}/seasons?baseTitle=${encodeURIComponent(baseTitle)}`).then(r => r.json());
-            if (requestId === currentSeasonsRequest && Array.isArray(extra?.results)) {
-              for (const item of extra.results) {
-                addSeasonCandidate({
-                  series_id: item.series_id,
-                  series_title: item.series_title,
-                  cover: item.cover,
-                  total: item.episode_count ?? item.total,
-                  social_info: item.social_info,
-                  tags: item.tags
-                });
-              }
+        // 每次都调系列组接口补全再取并集：1.2.5 只在拼接 ≤1 季时才补，
+        // 但官网搜索失败回退到 App 搜索时，拼接常正好是当前季 + 第 1 季
+        // = 2 季，刚好越过阈值、一次补全都没调，弹窗里就永远只有 2 季。
+        // 补全接口内部已按 series_id 去重，多调一次只多一次请求。
+        try {
+          const extra = await fetch(`/api/series/${encodeURIComponent(series.series_id)}/seasons?baseTitle=${encodeURIComponent(baseTitle)}`).then(r => r.json());
+          if (requestId === currentSeasonsRequest && Array.isArray(extra?.results)) {
+            for (const item of extra.results) {
+              addSeasonCandidate({
+                series_id: item.series_id,
+                series_title: item.series_title,
+                cover: item.cover,
+                total: item.episode_count ?? item.total,
+                social_info: item.social_info,
+                tags: item.tags
+              });
             }
-          } catch (_) {}
-        }
+          }
+        } catch (_) {}
         if (requestId !== currentSeasonsRequest) return;
 
         sortSeasons();
+
+        // 同系列封面兜底：个别季没封面时用同系列已有的第一张顶上，不要留空白。
+        const fallbackCover = result.map(s => s.cover).find(Boolean) || '';
+        if (fallbackCover) {
+          for (const season of result) if (!season.cover) season.cover = fallbackCover;
+        }
 
         seasonsCache.set(baseTitle, result);
         relatedSeasons.value = result;
