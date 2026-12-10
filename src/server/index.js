@@ -10,6 +10,9 @@ const storeService = require('./services/storeService');
 const { updateService } = require('./services/updateService');
 const logger = require('./services/logger');
 
+// 后台预转码开关默认开（偏好设置 background_compat_transcode 未存过视为开）。
+streamService.setBackgroundPrefetchEnabled(storeService.getPreferences().background_compat_transcode !== false);
+
 const app = express();
 const PORT = process.env.PORT || 8899;
 
@@ -289,7 +292,11 @@ app.get('/api/stream/:vid', (req, res) => {
  */
 app.get('/api/preferences', (_req, res) => res.json(storeService.getPreferences()));
 app.post('/api/preferences', async (req, res) => {
-  try { res.json(await storeService.updatePreferences(req.body)); }
+  try {
+    const prefs = await storeService.updatePreferences(req.body);
+    streamService.setBackgroundPrefetchEnabled(prefs.background_compat_transcode !== false);
+    res.json(prefs);
+  }
   catch (err) { sendApiError(res, err); }
 });
 

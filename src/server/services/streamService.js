@@ -6,6 +6,7 @@ const rangeMedia = require('./rangeMedia');
 const appSource = require('../native/app-source');
 const { decryptMp4Buffer } = require('../native/hongguo');
 const { transcodeBytevc2, streamBytevc2, supportsHevcDecoder } = require('../native/bytevc2-transcode');
+const { createCompatQueue } = require('../native/compat-queue');
 const { normalizeDownloadQuality } = require('../native/download-quality');
 const { webMediaRequestOptions } = require('../native/web-media-guard');
 const logger = require('./logger');
@@ -34,6 +35,19 @@ class StreamService {
     this.waitingStreams = [];
     this.streamControllers = new Set();
     this.consumedRefreshes = new Map();
+    // 单槽转码队列（移植自上游 v9.0 compat-queue）：同一时间只跑一个 FFmpeg
+    // 转码，前台请求优先插队，进行中的转码绝不重启。注入点仅供单测替换。
+    this.compatQueue = options.compatQueue || createCompatQueue();
+    // 后台预转码开关（偏好设置 background_compat_transcode，默认开）：
+    // 看当前集时，后台把后续 2 集提前解密/转码好，切集直接命中缓存秒开。
+    this.backgroundPrefetchEnabled = options.backgroundPrefetchEnabled !== false;
+  }
+
+  /**
+   * 后台预转码开关（偏好设置 background_compat_transcode 变化时由 server/index 同步）。
+   */
+  setBackgroundPrefetchEnabled(enabled) {
+    this.backgroundPrefetchEnabled = enabled !== false;
   }
 
   /**
@@ -284,14 +298,14 @@ class StreamService {
       return;
     }
     this.activeJob = job;
-    this.loadBuffer(job.vid, job.quality, job.controller.signal, job.allowHevc).then(job.resolve, job.reject).finally(() => {
+    this.loadBuffer(job.vid, job.quality, job.controller.signal, job.allowHevc, () => job.background).then(job.resolve, job.reject).finally(() => {
       if (this.inFlight.get(job.key) === job) this.inFlight.delete(job.key);
       this.activeJob = null;
       this.runNext();
     });
   }
 
-  async loadBuffer(vid, quality, signal, allowHevc = true) {
+  async loadBuffer(vid, quality, signal, allowHevc = true, isBackground = false) {
     const t0 = Date.now();
     logger.info('StreamService', `[Decrypt] 开始全量拉取并解密视频: vid=${vid}, quality=${quality}`);
     const playInfo = await appSource.fetchAppPlayUrl(vid, {
@@ -310,9 +324,25 @@ class StreamService {
     const key = Buffer.isBuffer(contentKey) ? contentKey : Buffer.from(contentKey || '', 'hex');
     const tDecrypt = Date.now();
     const shouldTranscode = this.needsTranscode(variant.codec, allowHevc);
-    const decrypted = shouldTranscode
-      ? await this.transcode(buffer, key, signal)
-      : decryptMp4Buffer(buffer, key);
+    // 转码走单槽优先级队列（上游 v9.0 机制）：前台请求优先插队，同一时间
+    // 只跑一个 FFmpeg；isBackground 是 live 取值，同集后台任务被前台提权
+    // （getDecryptedBuffer 里 job.background=false）后，排队时按前台算。
+    // 被中止时优先抛出调用方的中止原因，保持原有的 superseded 语义。
+    let decrypted;
+    if (shouldTranscode) {
+      const background = typeof isBackground === 'function' ? isBackground : () => !!isBackground;
+      const releaseQueue = await this.compatQueue.acquire({
+        signal,
+        getPriority: () => (background() ? 1 : 2),
+      }).catch(err => { if (signal?.aborted) throw signal.reason; throw err; });
+      try {
+        decrypted = await this.transcode(buffer, key, signal);
+      } finally {
+        releaseQueue();
+      }
+    } else {
+      decrypted = decryptMp4Buffer(buffer, key);
+    }
     logger.info('StreamService', `[Decrypt] 全集视频${shouldTranscode ? '转码' : '解密'}完成: vid=${vid}, 输入=${buffer.length} 字节, 输出=${decrypted.length} 字节, 耗时=${Date.now() - tDecrypt}ms, 总耗时=${Date.now() - t0}ms`);
     this.cache.set(this.cacheKey(vid, quality, allowHevc), { buffer: decrypted, size: decrypted.length });
     this.pruneCache();
@@ -385,6 +415,62 @@ class StreamService {
     }).catch(err => {
       logger.warn('StreamService', `[Prefetch] 预转码分集 ${vid} 失败: ${err.message}`);
     });
+  }
+
+  /**
+   * 后台预取后续分集（移植自上游 v9.0 的后台预转码 + 缓存后续 2 集）：
+   * 当前集开始播放时，对后续 2 集各做一次分片计划预热；计划建不出来（该集
+   * 要整集解密/转码才能播，如 ByteVC2）就再走后台整集预解密/预转码，
+   * 把结果放进缓冲缓存。切集时：已转好的直接命中缓存秒开；正在转的由
+   * getDecryptedBuffer 同 key 复用（不中止、不重起，只等它转完）。
+   * 开关 background_compat_transcode 默认开，关掉则只字不做。
+   */
+  prefetchNextEpisodes(vids, quality = 'auto', allowHevc = true) {
+    if (!this.backgroundPrefetchEnabled) return;
+    const list = (Array.isArray(vids) ? vids : [vids])
+      .map(v => String(v || '').trim())
+      .filter(v => /^\d{1,30}$/.test(v))
+      .filter((v, i, arr) => arr.indexOf(v) === i)
+      .slice(0, 2);
+    list.forEach((vid, i) => this.prefetchNextEpisode(vid, quality, allowHevc, list.slice(i + 1)));
+  }
+
+  prefetchNextEpisode(vid, quality = 'auto', allowHevc = true, nextVids = []) {
+    if (!this.backgroundPrefetchEnabled) return;
+    if (!vid || !/^\d{1,30}$/.test(String(vid))) return;
+    const key = this.cacheKey(vid, quality, allowHevc);
+    if (this.cache.has(key) || this.inFlight.has(key) || this.prefetchTimers.has(key)) return;
+    if (this.prefetchTimers.size >= 2) {
+      const oldest = this.prefetchTimers.keys().next().value;
+      clearTimeout(this.prefetchTimers.get(oldest));
+      this.prefetchTimers.delete(oldest);
+    }
+    const timer = setTimeout(() => {
+      this.prefetchTimers.delete(key);
+      const controller = new AbortController();
+      this.getStreamingPlan(String(vid), quality, controller.signal, 0, nextVids, false, allowHevc).then(plan => {
+        if (plan) {
+          logger.info('StreamService', `[Prefetch] 成功预热后续分集流分片计划: vid=${vid}`);
+          return;
+        }
+        // 计划建不出来：该集要整集解密/转码，后台整集预处理，切集时命中缓存秒开。
+        this.getDecryptedBuffer(vid, quality, { background: true, allowHevc }).then(() => {
+          logger.info('StreamService', `[Prefetch] 成功后台预转码后续分集: vid=${vid}`);
+        }).catch(err => {
+          logger.warn('StreamService', `[Prefetch] 后台预转码分集 ${vid} 失败: ${err.message}`);
+        });
+      }).catch(err => {
+        if (controller.signal.aborted) return;
+        logger.warn('StreamService', `[Prefetch] 后续分集计划预热失败，改走后台整集预处理: vid=${vid}, 原因=${err.message}`);
+        this.getDecryptedBuffer(vid, quality, { background: true, allowHevc }).then(() => {
+          logger.info('StreamService', `[Prefetch] 成功后台预转码后续分集: vid=${vid}`);
+        }).catch(error => {
+          logger.warn('StreamService', `[Prefetch] 后台预转码分集 ${vid} 失败: ${error.message}`);
+        });
+      });
+    }, 1500);
+    timer.unref?.();
+    this.prefetchTimers.set(key, timer);
   }
 
   /**
@@ -613,6 +699,10 @@ class StreamService {
       if (!plan) return await this.handleBufferedStream(req, res, vid, allowHevc);
       const planEntry = this.plans.get(planKey);
       if (planEntry?.plan === plan) planEntry.active = true;
+      // 当前集计划就绪即触发后台预取后续 2 集（计划预热 + 需要时整集预转码），
+      // 替代原来等整段流传完才做的单集元数据预热，预取有整个播放时长可用。
+      // nextVids 已含 next_vid（去重后按 query 顺序），方法内取前 2 集。
+      this.prefetchNextEpisodes(nextVids, quality, allowHevc);
       if (plan.bytevc2) {
         if (req.query?.mse !== 'stream') {
           res.writeHead(409, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Stream-Mode': 'bytevc2-progressive' });
@@ -622,9 +712,22 @@ class StreamService {
         if (req.method === 'HEAD') { res.writeHead(405); res.end(); return; }
         const existing = this.inFlight.get(planKey);
         if (existing?.background) existing.controller.abort(new Error('Progressive playback started'));
+        // 前台渐进转码开始前，中止其他后台预取任务（与 getDecryptedBuffer 的
+        // “前台 supersede 后台”同一规则）：不让后台转码占着 FFmpeg / 带宽，
+        // 前台才能立刻起播；被中止的预取会在下次流开始时重新触发。
+        for (const job of this.inFlight.values()) {
+          if (job.background) job.controller.abort(new Error('Foreground playback started'));
+        }
         const { buffer, variant } = await this.downloadFastestMedia(plan.info.variants, plan.info, 25000, controller.signal);
         const rawKey = variant.contentKey || plan.info.contentKey;
         const key = Buffer.isBuffer(rawKey) ? rawKey : Buffer.from(rawKey || '', 'hex');
+        // 渐进转码同样走单槽优先级队列（前台优先级 2）：同一时间只跑一个
+        // FFmpeg，避免与后台预取转码抢 CPU；排队等的是空闲槽位而非重起。
+        const releaseCompat = await this.compatQueue.acquire({
+          signal: controller.signal,
+          getPriority: () => 2,
+        }).catch(err => { if (controller.signal.aborted) throw controller.signal.reason; throw err; });
+        try {
         res.writeHead(200, { 'Content-Type': 'video/mp4', 'Cache-Control': 'no-store' });
         const service = this;
         async function* collectFragments() {
@@ -647,6 +750,9 @@ class StreamService {
           logger.info('StreamService', `[ByteVC2] 分片转换完成: vid=${vid}, 输出=${size} 字节, 耗时=${Date.now() - started}ms`);
         }
         await pipeline(Readable.from(collectFragments(), { objectMode: false }), res);
+        } finally {
+          releaseCompat();
+        }
         return;
       }
       const total = plan.size;
@@ -672,9 +778,6 @@ class StreamService {
       if (req.method === 'HEAD') { res.end(); return; }
       await pipeline(Readable.from(plan.read(start, end, controller.signal), { objectMode: false, highWaterMark: 64 * 1024 }), res);
       logger.info('StreamService', `流式分片传输完成: vid=${vid}, 区间=${start}-${end}/${total}, 耗时=${Date.now() - t0}ms`);
-      const followVids = nextVids.filter(v => v !== String(req.query?.next_vid) && v !== String(vid));
-      if (allowHevc) this.prefetch(req.query?.next_vid, quality, true, 0, followVids);
-      else this.prefetch(req.query?.next_vid, quality, true, 0, followVids, false);
     } catch (error) {
       const isClientAbort = controller.signal.aborted ||
         error.name === 'AbortError' ||
@@ -728,8 +831,8 @@ class StreamService {
       }
       const followVids = nextVids.filter(v => v !== String(req.query?.next_vid) && v !== String(vid));
       if (req.method === 'GET' && !res.destroyed) {
-        if (allowHevc) this.prefetch(req.query?.next_vid, req.query?.quality || 'auto', false, 0, followVids);
-        else this.prefetch(req.query?.next_vid, req.query?.quality || 'auto', false, 0, followVids, false);
+        // 本集已就绪，立即后台预取后续 2 集（计划预热 + 需要时整集预转码）。
+        this.prefetchNextEpisodes([req.query?.next_vid, ...followVids], req.query?.quality || 'auto', allowHevc);
       }
       const total = buffer.length;
       const range = req.headers.range;

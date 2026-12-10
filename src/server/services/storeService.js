@@ -134,6 +134,9 @@ class StoreService {
     if (['0.75', '1.0', '1.25', '1.5', '2.0'].includes(value.playbackRate)) valid.playbackRate = value.playbackRate;
     if (['contain', 'cover'].includes(value.fitMode)) valid.fitMode = value.fitMode;
     if (typeof value.enhanceEnabled === 'boolean') valid.enhanceEnabled = value.enhanceEnabled;
+    // 后台预转码（移植自上游 v9.0 background_compat_transcode）：看当前集时
+    // 后台把后续 2 集提前解密/转码，切集秒开；默认开，未存过视为开。
+    if (typeof value.background_compat_transcode === 'boolean') valid.background_compat_transcode = value.background_compat_transcode;
     return valid;
   }
 

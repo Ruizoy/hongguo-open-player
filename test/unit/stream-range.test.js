@@ -458,7 +458,7 @@ test('sortVariantsByCdnPriority preserves codec and resolution tier precedence w
   assert.equal(sorted[3], v4);
 });
 
-test('prefetch forwards nextVids to getStreamingPlan and handleStream passes followVids', async () => {
+test('prefetch forwards nextVids to getStreamingPlan and handleStream passes followVids to prefetchNextEpisodes', async () => {
   const service = new StreamService();
   const prefetchCalls = [];
   const planCalls = [];
@@ -489,6 +489,7 @@ test('prefetch forwards nextVids to getStreamingPlan and handleStream passes fol
     });
 
     service.prefetch = (...args) => prefetchCalls.push(args);
+    service.prefetchNextEpisodes = (...args) => prefetchCalls.push(args);
 
     const { Writable } = require('node:stream');
     const res = new Writable({ write(chunk, encoding, cb) { cb(); } });
@@ -499,7 +500,7 @@ test('prefetch forwards nextVids to getStreamingPlan and handleStream passes fol
     }, res, '101');
 
     assert.equal(prefetchCalls.length, 1);
-    assert.deepEqual(prefetchCalls[0], ['102', 'auto', true, 0, ['103', '104']]);
+    assert.deepEqual(prefetchCalls[0], [['102', '103', '104'], 'auto', true]);
   } finally {
     global.setTimeout = originalSetTimeout;
   }
