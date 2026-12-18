@@ -1,21 +1,12 @@
 {
-  "notes": "移植 jackotom 9.0–9.9.5 精选功能：顶栏导航入口可逐项显示/隐藏、检查更新红点与下载进度、转码缓存落盘复用、历史/收藏恢复分集补拉、弹幕官方表情、播放页关灯（L 键）、播放诊断弹窗（敏感信息打码）、窗口置顶与 400×600 小窗、剧场横/竖布局、多节点竞速取源（实验，默认关闭）。修复分集加载失败：补移植 App 详情分集路（签名请求 + 空响应/110001 设备轮换）。播放引擎 exe 未换。已装 1.2.5 及以上版本只下约 7.8 MB 小包即可自动更新，装好后播放器会自动重新打开。",
-  "patch": {
-    "minVersion": "1.2.5",
-    "sha256": "41c7d799682ff6c3ca15623fcc3fedfba737b0f7cb80b07016749b51aca2c349",
-    "size": 8179668,
-    "zipDirect": "https://drive.usercontent.google.com/download?id=1LzBbGkHsIr7s1kmzGOWmseQX8QiOOASf&export=download&confirm=t",
-    "mirrors": [
-      "https://rui.lxi.be/hongguo/1.2.7/hongguo-open-player-1.2.7-patch.zip"
-    ]
-  },
+  "notes": "2.0 换底座大版本：基于 jackotom v9.9.5 播放内核，横排顶栏导航（沉浸刷剧第一位、打开即沉浸刷剧），无边框窗口，去掉下载入口。关灯、置顶小窗、主题切换、播放诊断、弹幕官方表情、多节点竞速、点赞数均为原生功能。旧版历史/收藏/偏好首次启动自动迁移。本次为全量包更新（约 203MB），装好后自动重新打开。",
   "released": "2026-12-18",
-  "sha256": "8ea5f61d64b3f7ee561cd2544e8824c7f24ab1263ceaa0f7dde71ceb1d369cc6",
-  "size": 204928802,
-  "version": "1.2.7",
-  "zip": "https://drive.google.com/file/d/1bkaPce6FUb0nCvdQJEDErP31uEjrbsM_/view",
-  "zipDirect": "https://drive.usercontent.google.com/download?id=1bkaPce6FUb0nCvdQJEDErP31uEjrbsM_&export=download&confirm=t",
+  "sha256": "3f27f724340d8a8c8eddfd5eecfc4f1cb4e240ab88df5d7b498fda4e7dd0f081",
+  "size": 212764668,
+  "version": "2.0.0",
+  "zip": "https://drive.google.com/file/d/14ZZpymldg64y5vhF7c-L1ISvoL6xFtX7/view",
+  "zipDirect": "https://drive.usercontent.google.com/download?id=14ZZpymldg64y5vhF7c-L1ISvoL6xFtX7&export=download&confirm=t",
   "mirrors": [
-    "https://rui.lxi.be/hongguo/1.2.7/hongguo-open-player-1.2.7-win-x64.zip"
+    "https://rui.lxi.be/hongguo/2.0.0/hongguo-open-player-2.0.0-win-x64.zip"
   ]
 }
