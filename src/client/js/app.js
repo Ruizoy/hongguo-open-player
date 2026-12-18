@@ -9,8 +9,80 @@ document.documentElement.classList.add(isDesktop ? (isMac ? 'platform-mac' : /Wi
 const app = createApp({
   setup() {
     // 视图模式与导航状态
-    const viewMode = ref('catalog'); // 'catalog' | 'theater'
+    const viewMode = ref('catalog'); // 'catalog' | 'feed' | 'theater'
     const currentTab = ref('hot-drama'); // 'hot-drama' | 'real-drama' | 'comic-drama' | 'ai-drama' | 'history' | 'favorites' | 'search'
+
+    // 顶栏入口自定义（移植自上游 jackotom/hongguo-drama 9.9.5「侧边栏功能模块」
+    // 自定义开关，按本仓库顶栏导航适配）：逐项显示/隐藏、记住设置、恢复默认；
+    // 至少保留一个可见入口，隐藏当前页/默认首页时自动落到第一个可见入口。
+    const NAV_ENTRIES = [
+      { key: 'feed-comic', label: '漫剧推荐' },
+      { key: 'feed-real', label: '真人剧推荐' },
+      { key: 'hot-drama', label: '热门榜单' },
+      { key: 'real-drama', label: '真人短剧' },
+      { key: 'comic-drama', label: '精品漫剧' },
+      { key: 'ai-drama', label: 'AI 短剧' },
+      { key: 'history', label: '观影历史' },
+      { key: 'favorites', label: '我的收藏' }
+    ];
+    const navHiddenEntries = ref([]);
+    const showNavSettingsModal = ref(false);
+    // 归一化隐藏列表：只认已知入口、去重；全隐藏时强制保留第一个入口，
+    // 保证顶栏永远有可达页面（防锁死，与上游「软件设置始终保留」同理）。
+    function normalizeNavHidden(value) {
+      const known = new Set(NAV_ENTRIES.map(entry => entry.key));
+      const hidden = [...new Set(Array.isArray(value) ? value.filter(key => known.has(key)) : [])];
+      if (hidden.length >= NAV_ENTRIES.length) {
+        return hidden.filter(key => key !== NAV_ENTRIES[0].key);
+      }
+      return hidden;
+    }
+    function isNavEntryVisible(key) {
+      return !navHiddenEntries.value.includes(key);
+    }
+    const visibleNavEntries = computed(() => NAV_ENTRIES.filter(entry => isNavEntryVisible(entry.key)));
+    // 当前所在入口的 key；剧场/搜索等非导航页返回 ''，不参与隐藏兜底。
+    function currentNavEntryKey() {
+      if (viewMode.value === 'feed') return feedKind.value === 'real' ? 'feed-real' : 'feed-comic';
+      if (viewMode.value === 'catalog') return currentTab.value;
+      return '';
+    }
+    function goToNavEntry(key) {
+      if (key === 'feed-comic') return enterFeed('comic');
+      if (key === 'feed-real') return enterFeed('real');
+      return switchTab(key);
+    }
+    // 落到第一个可见入口（默认首页被隐藏、或当前页刚被隐藏时用）。
+    function goToFirstVisibleNavEntry() {
+      const first = visibleNavEntries.value[0];
+      if (first) return goToNavEntry(first.key);
+    }
+    function toggleNavEntry(key) {
+      if (!NAV_ENTRIES.some(entry => entry.key === key)) return;
+      const hiding = isNavEntryVisible(key);
+      if (hiding && visibleNavEntries.value.length <= 1) {
+        notify('至少保留一个导航入口');
+        return;
+      }
+      navHiddenEntries.value = normalizeNavHidden(
+        hiding ? [...navHiddenEntries.value, key] : navHiddenEntries.value.filter(item => item !== key)
+      );
+      savePreferences({ navHiddenEntries: [...navHiddenEntries.value] });
+      // 隐藏的正是当前页时，立即跳到第一个可见入口，避免停在无入口的页面。
+      if (hiding && currentNavEntryKey() === key) goToFirstVisibleNavEntry();
+    }
+    function resetNavEntries() {
+      navHiddenEntries.value = [];
+      savePreferences({ navHiddenEntries: [] });
+      notify('导航入口已恢复默认');
+    }
+    function openNavSettingsModal() {
+      showAppMenu.value = false;
+      showNavSettingsModal.value = true;
+    }
+    function closeNavSettingsModal() {
+      showNavSettingsModal.value = false;
+    }
     const searchKeyword = ref('');
     const searchHistory = ref([]);
     const showSearchHistory = ref(false);
@@ -110,6 +182,19 @@ const app = createApp({
     const osdMessage = ref('');
     let toastTimer, osdTimer;
     const sidebarOpen = ref(true);
+    // 关灯模式（移植自上游 9.0）：压暗播放器周边界面、聚焦画面；状态记住，
+    // Esc 或点击暗幕退出。仅剧场视图生效，离开剧场不强制清掉偏好。
+    const lightsOff = ref(false);
+    function applyLightsOffClass() {
+      // 剧场视图层级低于顶栏，暗幕盖不住顶栏；靠 body class 把顶栏一并压暗
+      document.body?.classList?.toggle('lights-off', lightsOff.value && viewMode.value === 'theater');
+    }
+    function toggleLightsOff(next) {
+      lightsOff.value = typeof next === 'boolean' ? next : !lightsOff.value;
+      savePreferences({ lightsOff: lightsOff.value });
+      applyLightsOffClass();
+      showOSD(lightsOff.value ? '已关灯，Esc 或点击暗处开灯' : '已开灯');
+    }
     const isScrubbing = ref(false);
     const isFullscreen = ref(false);
     const isControlsHidden = ref(false);
@@ -142,10 +227,90 @@ const app = createApp({
       danmakuEngine = null;
     }
 
+    // 弹幕官方表情（移植自上游 jackotom/hongguo-drama 9.8，PR #250，GPL-3.0）：
+    // 官方客户端把表情发成 [微笑] 这类方括号代码；有官网编号的优先加载红果
+    // CDN PNG，加载前/失败时回退系统 Emoji，占位宽度固定避免弹幕抖动。
+    const DANMAKU_EMOJI = Object.freeze({
+      大笑: '😄', 捂脸: '🤦', 爱慕: '😍', 赞: '👍', 点赞: '👍', 笑哭: '😂', 笑: '😄',
+      狗头: '🐶', doge: '🐶', 666: '🙌', 灵光一闪: '💡', 灵机一动: '💡', 滑稽: '🤪',
+      看: '👀', 盯: '👀', what: '😲', 星星眼: '🤩', 打脸: '🤕', 思考: '🤔',
+      疑问: '❓', 什么: '❓', 憨笑: '😁', 呲牙: '😁', 奸笑: '😏', 坏笑: '😏',
+      酷拽: '😎', 酷: '😎', 得意: '😌', 偷笑: '🤭', 捂嘴笑: '🤭', 小鼓掌: '👏',
+      鼓掌: '👏', 比心: '🫰', 爱心: '❤️', 心: '❤️', 送心: '💗', 生气: '😠',
+      怒: '😠', 发怒: '😡', 咒骂: '🤬', 流泪: '😢', 哭: '😭', 泣不成声: '😭',
+      泪奔: '😭', 大哭: '😭', 快哭了: '🥹', 晕: '😵', 困: '😪', 睡: '😴',
+      衰: '😩', 绝望: '😩', 擦汗: '😓', 汗: '😓', 抠鼻: '😤', 抓狂: '😫',
+      震惊: '😱', 惊讶: '😮', ok: '👌', 耶: '✌️', 胜利: '✌️', 微笑: '🙂',
+      害羞: '😊', 抱抱: '🤗', 拥抱: '🤗', 抱拳: '🙏', 拜托: '🙏', 握手: '🤝',
+      白眼: '🙄', 翻白眼: '🙄', 鲜花: '🌹', 玫瑰: '🌹', 花: '🌸', 送花: '🌹',
+      加油: '💪', 强: '💪', 厉害: '👍', 无语: '😑', 叹气: '😮‍💨', 吃瓜: '🍉',
+      柠檬: '🍋', 尴尬: '😅', 暗中观察: '🕵️', 心碎: '💔', 伤心: '💔', 礼物: '🎁', 饱了: '😋',
+      可爱: '🥰', 可怜: '🥺', 委屈: '🥺', 没看够: '🥺', 爽: '😆', 开心: '😄',
+      亲亲: '😘', 飞吻: '😘', 色: '😍', 舔屏: '🤤', 吐血: '🤮', 再见: '👋',
+      拜拜: '👋', 鄙视: '😒', 难过: '😞', 撇嘴: '😕', 调皮: '😜', 做鬼脸: '😜',
+      吐舌: '😛', 皱眉: '😣', 恐惧: '😨', 惊呆: '😮', 探究: '🧐', 机智: '🤓',
+      顶帖: '🔝', 破涕为笑: '😂',
+      尬笑: '😅', 吐: '🤮', 敬礼: '🫡', 石化: '🗿', kiss: '💋', 懂了: '💡', 重拳出击: '👊',
+      你细品: '🧐', 赶稿中: '✍️', 注意: '⚠️', 码住: '📌', 学会了: '📚', 求爆更: '📣', 求关注: '🙏', 马上有福: '🐎'
+    });
+    // 红果官网 8662 表情编号。「马上有福」没有对应的网页图片，仅走 Unicode 回退。
+    const HONGGUO_EMOJI = Object.freeze({
+      微笑: 1, 偷笑: 2, 笑: 3, 什么: 4, 害羞: 5, 爱慕: 6, 飞吻: 7, 奸笑: 8, 尬笑: 9, 思考: 10,
+      撇嘴: 11, 做鬼脸: 12, 酷: 13, 翻白眼: 14, 惊呆: 15, 震惊: 16, 送心: 17, 委屈: 18, 快哭了: 19, 笑哭: 20,
+      哭: 21, 大笑: 22, 舔屏: 23, 怒: 24, 捂脸: 25, 吐: 26, 恐惧: 27, 抓狂: 28, 敬礼: 29, 石化: 30,
+      ok: 31, 赞: 32, 爱心: 33, 伤心: 34, kiss: 35, 懂了: 36, 探究: 37, 重拳出击: 38, 吃瓜: 39, 盯: 40,
+      你细品: 41, 赶稿中: 42, 注意: 43, 饱了: 44, 码住: 45, 学会了: 46, 顶帖: 47, 求爆更: 48, 求关注: 49, 爽: 50,
+      鼓掌: 51, 没看够: 52, 送花: 53
+    });
+    const DANMAKU_EMOJI_CDN = 'https://lf3-static.bytednsdoc.com/obj/eden-cn/ukj-slcvu-oadvyn/ljhwZthlaukjlkulzlp/share/emoji/8662';
+    // 把弹幕文本拆成普通文本段与表情段；未知代码原样保留，不吞字。
+    function parseDanmakuText(value) {
+      const text = String(value ?? '');
+      const parts = [];
+      let lastIndex = 0;
+      for (const match of text.matchAll(/\[([^\[\]\r\n]{1,16})\]/g)) {
+        const name = match[1].toLowerCase();
+        if (!Object.hasOwn(DANMAKU_EMOJI, name)) continue;
+        if (match.index > lastIndex) parts.push({ type: 'text', text: text.slice(lastIndex, match.index) });
+        parts.push({ type: 'emoji', code: name, emoji: DANMAKU_EMOJI[name], id: HONGGUO_EMOJI[name] || 0 });
+        lastIndex = match.index + match[0].length;
+      }
+      if (lastIndex < text.length) parts.push({ type: 'text', text: text.slice(lastIndex) });
+      return parts;
+    }
+    function danmakuDisplayText(value) {
+      return parseDanmakuText(value).map(part => part.type === 'emoji' ? part.emoji : part.text).join('');
+    }
+    // 渲染一条弹幕的文本节点：官方表情先占位显示系统 Emoji，PNG 加载成功后
+    // 原地替换（占位宽度固定，不抖动）；加载失败则保留系统 Emoji。
+    function appendDanmakuText(parent, value) {
+      for (const part of parseDanmakuText(value)) {
+        if (part.type === 'text' || !part.id) {
+          parent.appendChild(document.createTextNode(part.type === 'emoji' ? part.emoji : part.text));
+          continue;
+        }
+        const holder = document.createElement('span');
+        holder.className = 'danmaku-emoji';
+        const fallback = document.createTextNode(part.emoji);
+        holder.appendChild(fallback);
+        const img = document.createElement('img');
+        img.alt = part.emoji;
+        img.crossOrigin = 'anonymous';
+        img.referrerPolicy = 'no-referrer';
+        img.hidden = true;
+        img.onload = () => { fallback.remove(); img.hidden = false; };
+        img.onerror = () => { img.remove(); };
+        img.src = `${DANMAKU_EMOJI_CDN}/emoji_dr_${part.id}.png`;
+        holder.appendChild(img);
+        parent.appendChild(holder);
+      }
+    }
+
     // 根据文本长度和点赞标识预估弹幕的物理渲染像素宽度
     function estimateDanmakuWidth(text, likes = 0) {
       let width = 12; // 基础边距
-      const str = String(text || '');
+      // 表情代码按替换后的显示文本估宽，避免 [微笑] 被当成 4 个字高估轨道间距
+      const str = danmakuDisplayText(text);
       for (let i = 0; i < str.length; i++) {
         const code = str.charCodeAt(i);
         // ASCII 半角字符约 10px，全角/中文约 20px (对应 font-size: 20px)
@@ -306,7 +471,7 @@ const app = createApp({
           const text = document.createElement('span');
           text.className = 'danmaku-item';
           text.style.color = danmakuColor(item);
-          text.textContent = item.text;
+          appendDanmakuText(text, item.text);
           if (item.likes > 0) {
             const likes = document.createElement('sup');
             likes.className = 'danmaku-likes';
@@ -349,9 +514,16 @@ const app = createApp({
         const response = await fetch('/api/preferences');
         if (!response.ok) throw new Error('读取失败');
         const prefs = await response.json();
-        const refs = { danmakuEnabled, danmakuRows, danmakuOpacity, danmakuSpeed, danmakuLikesPriority, volume, isMuted, playbackRate, fitMode, enhanceEnabled };
+        const refs = { danmakuEnabled, danmakuRows, danmakuOpacity, danmakuSpeed, danmakuLikesPriority, volume, isMuted, playbackRate, fitMode, enhanceEnabled, lightsOff, theaterLayout, raceSourceEnabled };
         for (const [key, value] of Object.entries(prefs)) {
           if (refs[key] && !changedPreferences.has(key)) refs[key].value = value;
+        }
+        if (!changedPreferences.has('navHiddenEntries')) {
+          navHiddenEntries.value = normalizeNavHidden(prefs.navHiddenEntries);
+          // 默认首页/当前页被隐藏时落到第一个可见入口，避免开局无入口可达；
+          // 剧场中不打断播放，推荐流启动定时器也会走第一个可见入口。
+          const current = currentNavEntryKey();
+          if (current && !isNavEntryVisible(current)) goToFirstVisibleNavEntry();
         }
         if (!danmakuEnabled.value) stopDanmakuAnimation();
         if (videoEl.value) {
@@ -424,6 +596,41 @@ const app = createApp({
 
     function toggleAppMenu() {
       showAppMenu.value = !showAppMenu.value;
+      if (showAppMenu.value) refreshWindowControl();
+    }
+
+    // 窗口置顶 / 小窗模式（上游 9.x）：经本地服务端转发给 Electron 主进程，
+    // 浏览器模式下 available=false，菜单项禁用并注明桌面版可用。
+    const windowControl = ref({ available: false, alwaysOnTop: false, smallWindow: false });
+    async function refreshWindowControl() {
+      try {
+        const res = await fetch('/api/system/window', { cache: 'no-store' });
+        if (res.ok) windowControl.value = await res.json();
+      } catch (_) { /* 服务未就绪时保持不可用 */ }
+    }
+    async function applyWindowAction(action) {
+      try {
+        const res = await fetch('/api/system/window', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action })
+        });
+        if (res.ok) windowControl.value = await res.json();
+      } catch (_) { notify('窗口操作失败'); }
+    }
+    // 剧场横/竖布局（上游横屏版/竖屏版思路）：横=播放器与选集左右排，
+    // 竖=上下排；偏好记住。窄窗/小窗下竖排更贴合。
+    const theaterLayout = ref('horizontal');
+    // 多节点竞速取源（实验，默认关）：同设备对冲两个官方节点，失败回退顺序取源
+    const raceSourceEnabled = ref(false);
+    function toggleRaceSource() {
+      raceSourceEnabled.value = !raceSourceEnabled.value;
+      savePreferences({ raceSourceEnabled: raceSourceEnabled.value });
+      notify(raceSourceEnabled.value ? '已开启多节点竞速取源（实验）' : '已关闭多节点竞速取源');
+    }
+    function toggleTheaterLayout() {
+      theaterLayout.value = theaterLayout.value === 'vertical' ? 'horizontal' : 'vertical';
+      savePreferences({ theaterLayout: theaterLayout.value });
+      showOSD(theaterLayout.value === 'vertical' ? '竖排布局' : '横排布局');
     }
 
     function closeAppMenu() {
@@ -476,6 +683,44 @@ const app = createApp({
 
     function closeAboutModal() {
       showAboutModal.value = false;
+    }
+
+    // 播放诊断（上游 9.9 一键诊断）：服务端汇总并脱敏，前端只展示/复制/导出
+    const showDiagnosticsModal = ref(false);
+    const diagnosticsText = ref('');
+    const diagnosticsLoading = ref(false);
+    async function openDiagnosticsModal() {
+      showAppMenu.value = false;
+      showDiagnosticsModal.value = true;
+      diagnosticsLoading.value = true;
+      diagnosticsText.value = '';
+      try {
+        const res = await fetch('/api/system/diagnostics', { cache: 'no-store' });
+        if (!res.ok) throw new Error('diagnostics unavailable');
+        const data = await res.json();
+        diagnosticsText.value = typeof data.text === 'string' ? data.text : '';
+      } catch (_) {
+        diagnosticsText.value = '诊断信息获取失败，请确认本地服务正常后重试。';
+      } finally {
+        diagnosticsLoading.value = false;
+      }
+    }
+    function closeDiagnosticsModal() {
+      showDiagnosticsModal.value = false;
+    }
+    async function copyDiagnostics() {
+      if (!diagnosticsText.value) return;
+      await copyToClipboard(diagnosticsText.value, '诊断信息已复制');
+    }
+    function exportDiagnostics() {
+      if (!diagnosticsText.value) return;
+      const blob = new Blob([diagnosticsText.value], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'hongguo-diagnostics.txt';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
 
     function openShortcutsModal() {
@@ -882,7 +1127,9 @@ const app = createApp({
     }
 
     function goHome() {
-      switchTab('hot-drama');
+      // 热门榜单被隐藏时，品牌点击落到第一个可见入口，不跳进已隐藏的页面
+      if (isNavEntryVisible('hot-drama')) switchTab('hot-drama');
+      else goToFirstVisibleNavEntry();
     }
 
     // ================= 剧星榜（演员排行榜）逻辑 =================
@@ -1543,6 +1790,7 @@ const app = createApp({
       showSeasonsModal.value = false;
       sidebarTab.value = 'episodes';
       viewMode.value = 'catalog';
+      applyLightsOffClass();
       if (navigator.mediaSession) { navigator.mediaSession.playbackState = 'none'; navigator.mediaSession.metadata = null; }
     }
 
@@ -1552,7 +1800,9 @@ const app = createApp({
       isBuffering.value = true;
       reportClientLog('INFO', `打开短剧剧场: 《${drama.series_title || ''}》(seriesId=${drama.series_id})`);
       try {
-        const detail = await fetch(`/api/series/${encodeURIComponent(drama.series_id)}`).then(r => r.json());
+        // 从观看历史/收藏恢复时带 resume=1：首拉分集为空时服务端绕过缓存补拉一次
+        const resumeQuery = ['history', 'favorites'].includes(currentTab.value) ? '?resume=1' : '';
+        const detail = await fetch(`/api/series/${encodeURIComponent(drama.series_id)}${resumeQuery}`).then(r => r.json());
         if (request !== theaterRequest) return;
         if (!detail || !detail.episodes || detail.episodes.length === 0) {
           throw new Error(detail?.error || '获取该短剧分集失败，请重试');
@@ -1599,6 +1849,7 @@ const app = createApp({
 
         pendingResumeSec = resumeSec;
         viewMode.value = 'theater';
+        applyLightsOffClass();
 
         await nextTick();
         keepPlayerFocus();
@@ -1915,6 +2166,17 @@ const app = createApp({
     // 一键更新：服务端在后台下载并校验更新包，完成后由程序自己安装（不拉起任何外部脚本），装完自动重新打开（1.1.9 起 app.relaunch()）。
     const updatePhase = ref('idle'); // idle | downloading | verifying | ready | applying | done | error | manual
     const updateProgress = ref(0);
+    // 更新红点与菜单状态（移植自上游 9.9.5 侧边栏「检查更新」常驻入口）：
+    // 有新版本时汉堡按钮与菜单项亮红点，下载/校验/安装中菜单项显示进度状态。
+    const updateBadgeVisible = computed(() => !!updateInfo.value);
+    const updateMenuLabel = computed(() => {
+      if (updatePhase.value === 'downloading') return `正在下载更新 ${updateProgress.value}%`;
+      if (updatePhase.value === 'verifying') return '正在校验更新包…';
+      if (updatePhase.value === 'applying' || updatePhase.value === 'ready') return '正在安装更新…';
+      if (updatePhase.value === 'done') return '更新已安装，即将重启';
+      if (updateInfo.value) return `检查更新（有新版本 v${updateInfo.value.version}）`;
+      return '检查更新';
+    });
     const updateError = ref('');
     let updatePollTimer = null;
     function stopUpdatePolling() {
@@ -2674,6 +2936,17 @@ const app = createApp({
     const feedPlayedEps = new Map();  // series_id -> Set(epIndex)：本次打开内推荐流起播过的集
     const feedHistoryArmed = new Set(); // series_id：已达门槛（或本就有记录），saveFeedProgress 放行
 
+    // 点赞数格式化：原始值可能是数字或带单位字符串；纯数字过万转「x.x万」
+    function formatLikeCount(value) {
+      const raw = String(value ?? '').trim();
+      if (!raw) return '';
+      const num = Number(raw.replace(/,/g, ''));
+      if (Number.isFinite(num)) { if (num <= 0) return ''; }
+      else return /\d/.test(raw) ? raw : '';
+      if (num >= 10000) return `${(num / 10000).toFixed(1).replace(/\.0$/, '')}万`;
+      return String(Math.round(num));
+    }
+
     function makeFeedItem(drama) {
       return {
         series_id: drama.series_id,
@@ -2682,6 +2955,9 @@ const app = createApp({
         description: drama.description || '',
         tags: Array.isArray(drama.tags) ? drama.tags : [],
         episode_count: drama.episode_count || 0,
+        // 点赞数（上游 9.9.1 沉浸刷剧点赞数补齐）：目录数据带 social_info 时先用，
+        // 详情拉到后再以详情的 social_info.like_count 为准；没有就不显示，不编数。
+        likeCount: drama.social_info?.like_count || '',
         detail: null,
         episodes: [],
         epIndex: 0,
@@ -2995,6 +3271,7 @@ const app = createApp({
           throw new Error(detail?.error || '获取该短剧分集失败');
         }
         item.detail = detail;
+        if (detail.social_info?.like_count) item.likeCount = detail.social_info.like_count;
         item.episodes = detail.episodes;
         item.intro = detail.intro || item.description || '';
         item.fav = !!detail.is_favorite;
@@ -3728,6 +4005,16 @@ const app = createApp({
           closeShortcutsModal();
           return;
         }
+        if (showDiagnosticsModal.value) {
+          e.preventDefault();
+          closeDiagnosticsModal();
+          return;
+        }
+        if (showNavSettingsModal.value) {
+          e.preventDefault();
+          closeNavSettingsModal();
+          return;
+        }
         if (showAboutModal.value) {
           e.preventDefault();
           closeAboutModal();
@@ -3819,8 +4106,15 @@ const app = createApp({
           e.preventDefault();
           e.target?.blur?.();
           togglePictureInPicture();
+        } else if (e.key?.toLowerCase() === 'l') {
+          e.preventDefault();
+          e.target?.blur?.();
+          toggleLightsOff();
         } else if (e.code === 'Escape' || e.key === 'Escape') {
           if (document.fullscreenElement) { document.exitFullscreen().catch(console.error); return; }
+          // 关灯时 Esc 先开灯，不直接退出剧场
+          if (lightsOff.value) { toggleLightsOff(false); return; }
+          if (windowControl.value.smallWindow) { applyWindowAction('restore'); return; }
           if (Date.now() - fullscreenExitAt < 300) return;
           closeTheater();
         }
@@ -3876,7 +4170,12 @@ const app = createApp({
       // 1.2.0-test2：打开软件直接进推荐——挂载落定后自动切过去并起播第一部，不用再点导航。
       // 1.2.0-test5：默认流是排第一的「漫剧推荐」（feedKind 初值 comic），enterFeed() 无参即进当前流。
       // 延后一拍（setTimeout）等首帧渲染就绪；单测 harness 的存根计时器不会触发这条自动路径。
-      setTimeout(() => { if (viewMode.value !== 'feed') enterFeed().catch(() => {}); }, 30);
+      setTimeout(() => {
+        if (viewMode.value === 'feed') return;
+        // 漫剧推荐被隐藏时启动落到第一个可见入口，不强行进入已隐藏的推荐流
+        if (isNavEntryVisible('feed-comic')) enterFeed().catch(() => {});
+        else goToFirstVisibleNavEntry();
+      }, 30);
       window.addEventListener('keydown', handleKeyDown);
       window.addEventListener('click', handleGlobalClick);
       window.addEventListener('mousemove', handleWindowMouseMove);
@@ -3927,7 +4226,8 @@ const app = createApp({
     });
 
     return {
-      savePreferences, danmakuEnabled, showDanmakuSettings, danmakuRows, danmakuOpacity, danmakuSpeed, danmakuLikesPriority, toggleLikesPriority, prioritizeDanmakuItems, estimateDanmakuWidth, calculateRequiredGap, danmakuStatus, danmakuLayer, danmakuColor, toggleDanmaku, loadDanmaku,
+      savePreferences, danmakuEnabled, showDanmakuSettings, danmakuRows, danmakuOpacity, danmakuSpeed, danmakuLikesPriority, toggleLikesPriority, prioritizeDanmakuItems, estimateDanmakuWidth, calculateRequiredGap, danmakuStatus, danmakuLayer, danmakuColor, toggleDanmaku, loadDanmaku, parseDanmakuText, danmakuDisplayText,
+      NAV_ENTRIES, navHiddenEntries, visibleNavEntries, isNavEntryVisible, normalizeNavHidden, toggleNavEntry, resetNavEntries, showNavSettingsModal, openNavSettingsModal, closeNavSettingsModal, lightsOff, toggleLightsOff,
       toastText, osdMessage, sidebarOpen, isScrubbing, previewTime, previewPercent, showPreview,
       isFullscreen, isControlsHidden, resetControlsTimer, clearControlsTimer, setControlsHidden, handleWindowMouseMove,
       previewSeek, seekFromSlider, startScrubbing, finishScrubbing,
@@ -4018,7 +4318,7 @@ const app = createApp({
       onFeedVideoError,
       advanceFeedEpisode,
       retryFeedItem,
-      toggleFeedFav,
+      toggleFeedFav, formatLikeCount,
       openTheaterFromFeed,
       toggleFeedPlay,
       feedProgressPercent,
@@ -4047,6 +4347,8 @@ const app = createApp({
       dismissUpdate,
       updatePhase,
       updateProgress,
+      updateBadgeVisible,
+      updateMenuLabel,
       updateError,
       startAutoUpdate,
       checkForUpdate,
@@ -4120,7 +4422,7 @@ const app = createApp({
       openSeasonsModalForDrama,
       parseSeasonInfo,
       fetchRelatedSeasons,
-      showAppMenu,
+      showAppMenu, windowControl, refreshWindowControl, applyWindowAction, theaterLayout, toggleTheaterLayout, raceSourceEnabled, toggleRaceSource,
       showAboutModal, appVersion,
       showShortcutsModal,
       toggleAppMenu,
@@ -4129,6 +4431,7 @@ const app = createApp({
       closeAboutModal,
       openShortcutsModal,
       closeShortcutsModal,
+      showDiagnosticsModal, diagnosticsText, diagnosticsLoading, openDiagnosticsModal, closeDiagnosticsModal, copyDiagnostics, exportDiagnostics,
       openLogDir,
       openLogFile,
       openGithubRepo,

@@ -3699,3 +3699,112 @@ html.platform-win .app-header { padding-right: 160px; }
   25% { opacity: 0.95; transform: translate(-50%, -50%) scale(1); }
   100% { opacity: 0; transform: translate(-50%, -50%) scale(1.12); }
 }
+
+/* 更新红点（上游 9.9.5 检查更新常驻入口适配）：汉堡按钮角标 + 菜单项内联点 */
+.header-menu-btn { position: relative; }
+.update-badge-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ff4d4f;
+  box-shadow: 0 0 0 2px rgba(20, 23, 31, 0.9);
+  pointer-events: none;
+}
+.update-badge-dot-inline {
+  position: static;
+  margin-left: auto;
+  flex-shrink: 0;
+  box-shadow: none;
+}
+
+/* 导航入口设置弹窗 */
+.nav-settings-hint { font-size: 13px; color: var(--text-dim); line-height: 1.6; margin: 0 0 14px; }
+.nav-settings-list { display: flex; flex-direction: column; gap: 4px; }
+.nav-settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+}
+.nav-settings-row:hover { background: rgba(255, 255, 255, 0.05); }
+.nav-settings-label { font-size: 14px; color: var(--text-main); }
+
+/* 关灯模式（上游 9.0）：暗幕盖住选集侧栏，播放器浮于其上；点击暗幕开灯 */
+.lights-off-scrim {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.82);
+  z-index: 1;
+  cursor: pointer;
+  animation: lights-off-fade 0.25s ease-out;
+}
+@keyframes lights-off-fade { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .lights-off-scrim { animation: none; } }
+.player-container.lights-off-active {
+  z-index: 2;
+  box-shadow: 0 0 80px rgba(0, 0, 0, 0.9);
+}
+.ctrl-btn.lights-btn { white-space: nowrap; }
+.ctrl-btn.lights-btn.active { color: var(--accent); }
+
+/* 弹幕官方表情（上游 9.8）：固定占位宽（官网图 16:14），加载前后不抖动 */
+.danmaku-emoji {
+  display: inline-block;
+  width: calc(20px * 16 / 14 + 2px);
+  text-align: center;
+  vertical-align: -4px;
+}
+.danmaku-emoji img {
+  width: calc(20px * 16 / 14);
+  height: 20px;
+  object-fit: contain;
+  vertical-align: top;
+}
+body.lights-off .app-header { filter: brightness(0.35); }
+
+/* 推荐流点赞数（上游 9.9.1） */
+.feed-like-badge {
+  display: inline-block;
+  font-size: 12px;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.45);
+  border-radius: 4px;
+  padding: 2px 8px;
+  margin: 0 0 8px 6px;
+}
+
+/* 播放诊断弹窗 */
+.diagnostics-modal { max-width: 640px; }
+.diagnostics-text {
+  white-space: pre-wrap;
+  word-break: break-all;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-main);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  padding: 12px;
+  max-height: 50vh;
+  overflow: auto;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* 剧场竖排布局（上游横/竖版思路）：播放器在上、选集在下 */
+.theater-view.layout-vertical { flex-direction: column; }
+.theater-view.layout-vertical .player-container { flex: 1 1 auto; min-height: 0; border-right: none; }
+.theater-view.layout-vertical .theater-sidebar {
+  width: 100%;
+  max-width: none;
+  flex: 0 0 38%;
+  min-height: 0;
+  border-left: none;
+  border-top: 1px solid var(--border-color);
+}
+.header-dropdown-menu .dropdown-item:disabled { opacity: 0.45; cursor: not-allowed; }

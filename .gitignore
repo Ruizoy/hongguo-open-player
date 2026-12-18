@@ -15,3 +15,6 @@ data/*.bak
 
 # openhongguo 匿名设备身份（本地生成，禁止提交）
 data/openhongguo/
+
+# 磁盘转码缓存（运行时生成）
+data/transcode-cache/

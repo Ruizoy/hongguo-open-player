@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 const axios = require('axios');
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
 const { Readable } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const rangeMedia = require('./rangeMedia');
@@ -41,6 +44,104 @@ class StreamService {
     // 后台预转码开关（偏好设置 background_compat_transcode，默认开）：
     // 看当前集时，后台把后续 2 集提前解密/转码好，切集直接命中缓存秒开。
     this.backgroundPrefetchEnabled = options.backgroundPrefetchEnabled !== false;
+    // 磁盘转码缓存（移植自上游 PR #259「起播和预取优先复用已校验的本地转码
+    // 缓存」）：转码产物落盘，重启后起播/预取先校验（元数据匹配 + 大小 +
+    // SHA-256 + MP4 ftyp）再复用，任一不符就删掉回退原有取源转码路径。
+    // 只存转码产物，不存普通解密片源；总容量封顶、按修改时间淘汰最旧。
+    this.transcodeCacheDir = options.transcodeCacheDir === null ? null
+      : options.transcodeCacheDir || (process.env.NODE_ENV === 'test' ? null
+        : path.join(process.env.HONGGUO_DATA_DIR || path.join(__dirname, '../../../data'), 'transcode-cache'));
+    this.transcodeCacheMaxBytes = options.transcodeCacheMaxBytes || 512 * 1024 * 1024;
+  }
+
+  diskTranscodePaths(key) {
+    const name = crypto.createHash('sha256').update(String(key)).digest('hex');
+    return {
+      file: path.join(this.transcodeCacheDir, `${name}.mp4`),
+      meta: path.join(this.transcodeCacheDir, `${name}.json`)
+    };
+  }
+
+  // 同步存在性检查（预取调度用）：只看文件在不在，完整校验在真正读取时做。
+  hasDiskTranscode(key) {
+    if (!this.transcodeCacheDir) return false;
+    try {
+      const { file, meta } = this.diskTranscodePaths(key);
+      return fs.existsSync(file) && fs.existsSync(meta);
+    } catch { return false; }
+  }
+
+  async readDiskTranscode(key, { vid, quality, allowHevc } = {}) {
+    if (!this.transcodeCacheDir) return null;
+    const { file, meta } = this.diskTranscodePaths(key);
+    try {
+      const info = JSON.parse(await fs.promises.readFile(meta, 'utf8'));
+      if (info.version !== 1 || String(info.vid) !== String(vid) || info.quality !== quality
+        || Boolean(info.allowHevc) !== Boolean(allowHevc) || !(info.size > 0)) throw new Error('meta mismatch');
+      const buffer = await fs.promises.readFile(file);
+      if (buffer.length !== info.size) throw new Error('size mismatch');
+      if (buffer.length < 12 || buffer.toString('ascii', 4, 8) !== 'ftyp') throw new Error('not mp4');
+      const sha256 = crypto.createHash('sha256').update(buffer).digest('hex');
+      if (sha256 !== info.sha256) throw new Error('hash mismatch');
+      logger.info('StreamService', `[TranscodeCache] 命中已校验磁盘转码缓存: vid=${vid}, ${buffer.length} 字节`);
+      return buffer;
+    } catch (error) {
+      if (error.code !== 'ENOENT') {
+        logger.warn('StreamService', `[TranscodeCache] 磁盘转码缓存校验失败，回退重新转码: vid=${vid}, 原因=${error.message}`);
+        await Promise.allSettled([fs.promises.rm(file, { force: true }), fs.promises.rm(meta, { force: true })]);
+      }
+      return null;
+    }
+  }
+
+  async writeDiskTranscode(key, buffer, { vid, quality, allowHevc } = {}) {
+    // 只落盘真正的 MP4 产物（渐进分片等非完整文件不进磁盘缓存）
+    if (!this.transcodeCacheDir || !buffer?.length || buffer.length < 12 || buffer.toString('ascii', 4, 8) !== 'ftyp') return;
+    const { file, meta } = this.diskTranscodePaths(key);
+    try {
+      await fs.promises.mkdir(this.transcodeCacheDir, { recursive: true });
+      const tmp = `${file}.${crypto.randomUUID()}.tmp`;
+      await fs.promises.writeFile(tmp, buffer, { mode: 0o600 });
+      await fs.promises.rename(tmp, file);
+      await fs.promises.writeFile(meta, JSON.stringify({
+        version: 1, vid: String(vid), quality, allowHevc: Boolean(allowHevc),
+        size: buffer.length, sha256: crypto.createHash('sha256').update(buffer).digest('hex'),
+        createdAt: Date.now()
+      }), { mode: 0o600 });
+      await this.pruneDiskTranscode();
+    } catch (error) {
+      logger.warn('StreamService', `[TranscodeCache] 磁盘转码缓存写入失败（忽略）: vid=${vid}, 原因=${error.message}`);
+    }
+  }
+
+  async pruneDiskTranscode() {
+    if (!this.transcodeCacheDir) return;
+    try {
+      const names = (await fs.promises.readdir(this.transcodeCacheDir)).filter(name => name.endsWith('.mp4'));
+      const entries = [];
+      let total = 0;
+      for (const name of names) {
+        const stat = await fs.promises.stat(path.join(this.transcodeCacheDir, name)).catch(() => null);
+        if (!stat) continue;
+        entries.push({ name, size: stat.size, mtimeMs: stat.mtimeMs });
+        total += stat.size;
+      }
+      entries.sort((a, b) => a.mtimeMs - b.mtimeMs);
+      while (total > this.transcodeCacheMaxBytes && entries.length) {
+        const oldest = entries.shift();
+        total -= oldest.size;
+        await Promise.allSettled([
+          fs.promises.rm(path.join(this.transcodeCacheDir, oldest.name), { force: true }),
+          fs.promises.rm(path.join(this.transcodeCacheDir, oldest.name.replace(/\.mp4$/, '.json')), { force: true })
+        ]);
+      }
+    } catch { /* 清理失败不影响播放 */ }
+  }
+
+  async deleteDiskTranscode(key) {
+    if (!this.transcodeCacheDir) return;
+    const { file, meta } = this.diskTranscodePaths(key);
+    await Promise.allSettled([fs.promises.rm(file, { force: true }), fs.promises.rm(meta, { force: true })]);
   }
 
   /**
@@ -307,6 +408,14 @@ class StreamService {
 
   async loadBuffer(vid, quality, signal, allowHevc = true, isBackground = false) {
     const t0 = Date.now();
+    // 起播/预取优先复用已校验的磁盘转码缓存（上游 PR #259），命中免取源免转码
+    const diskBuffer = await this.readDiskTranscode(this.cacheKey(vid, quality, allowHevc), { vid, quality, allowHevc });
+    if (diskBuffer) {
+      signal.throwIfAborted();
+      this.cache.set(this.cacheKey(vid, quality, allowHevc), { buffer: diskBuffer, size: diskBuffer.length });
+      this.pruneCache();
+      return diskBuffer;
+    }
     logger.info('StreamService', `[Decrypt] 开始全量拉取并解密视频: vid=${vid}, quality=${quality}`);
     const playInfo = await appSource.fetchAppPlayUrl(vid, {
       quality,
@@ -346,6 +455,8 @@ class StreamService {
     logger.info('StreamService', `[Decrypt] 全集视频${shouldTranscode ? '转码' : '解密'}完成: vid=${vid}, 输入=${buffer.length} 字节, 输出=${decrypted.length} 字节, 耗时=${Date.now() - tDecrypt}ms, 总耗时=${Date.now() - t0}ms`);
     this.cache.set(this.cacheKey(vid, quality, allowHevc), { buffer: decrypted, size: decrypted.length });
     this.pruneCache();
+    // 转码产物落盘供重启后复用（只存转码产物，普通解密不落盘）
+    if (shouldTranscode) await this.writeDiskTranscode(this.cacheKey(vid, quality, allowHevc), decrypted, { vid, quality, allowHevc });
     return decrypted;
   }
 
@@ -369,7 +480,7 @@ class StreamService {
     if (!vid || !/^\d{1,30}$/.test(String(vid))) return;
     const key = this.cacheKey(vid, quality, allowHevc);
     if (metadataOnly && this.plans.get(key)?.expires > Date.now() + minValidityMs) return;
-    if (this.cache.has(key) || this.inFlight.has(key) || this.prefetchTimers.has(key)) return;
+    if (this.cache.has(key) || this.inFlight.has(key) || this.prefetchTimers.has(key) || this.hasDiskTranscode(key)) return;
     // Range and HEAD probes must not create a timer for every browser request.
     if (this.prefetchTimers.size >= 2) {
       const oldest = this.prefetchTimers.keys().next().value;
@@ -408,7 +519,7 @@ class StreamService {
   prefetchTranscode(vid, quality = 'auto', allowHevc = false) {
     if (!vid || !/^\d{1,30}$/.test(String(vid))) return;
     const key = this.cacheKey(vid, quality, allowHevc);
-    if (this.cache.has(key) || this.inFlight.has(key)) return;
+    if (this.cache.has(key) || this.inFlight.has(key) || this.hasDiskTranscode(key)) return;
     if (this.activeJob && !this.activeJob.background) return;
     this.getDecryptedBuffer(vid, quality, { background: true, allowHevc }).then(() => {
       logger.info('StreamService', `[Prefetch] 成功后台预转码下一集: vid=${vid}`);
@@ -439,7 +550,7 @@ class StreamService {
     if (!this.backgroundPrefetchEnabled) return;
     if (!vid || !/^\d{1,30}$/.test(String(vid))) return;
     const key = this.cacheKey(vid, quality, allowHevc);
-    if (this.cache.has(key) || this.inFlight.has(key) || this.prefetchTimers.has(key)) return;
+    if (this.cache.has(key) || this.inFlight.has(key) || this.prefetchTimers.has(key) || this.hasDiskTranscode(key)) return;
     if (this.prefetchTimers.size >= 2) {
       const oldest = this.prefetchTimers.keys().next().value;
       clearTimeout(this.prefetchTimers.get(oldest));
@@ -500,6 +611,8 @@ class StreamService {
       if (attempt > 0) {
         // 瞬时失败（超时/跳转/网络异常）常因签名地址已失效：清掉缓存的播放信息，重新解析后再试一次
         appSource.clearEntryCache?.(vid);
+        this.deleteDiskTranscode(this.cacheKey(vid, quality, true)).catch(() => {});
+        this.deleteDiskTranscode(this.cacheKey(vid, quality, false)).catch(() => {});
         logger.warn('StreamService', `流式分片计划构建失败，刷新播放地址后重试: vid=${vid}, 原因=${lastError?.message || '未知'}`);
       }
       const info = await appSource.fetchAppPlayUrl(vid, {
@@ -677,7 +790,7 @@ class StreamService {
     }
     try {
       logger.info('StreamService', `收到流媒体Range请求: vid=${vid}, Range=${req.headers.range || '全量'}, quality=${quality}`);
-      if (this.cache.has(planKey) || (allowHevc && this.cache.has(String(vid)))) {
+      if (this.cache.has(planKey) || (allowHevc && this.cache.has(String(vid))) || this.hasDiskTranscode(planKey)) {
         logger.info('StreamService', `命中完整视频内存缓存，直接进入缓冲分片播放: vid=${vid}, quality=${quality}`);
         return await this.handleBufferedStream(req, res, vid, allowHevc);
       }
@@ -742,7 +855,9 @@ class StreamService {
             yield chunk;
           }
           if (chunks && !controller.signal.aborted) {
-            service.fragmentCache.set(planKey, { buffer: Buffer.concat(chunks, size), duration: plan.info.duration });
+            const fragmentBuffer = Buffer.concat(chunks, size);
+            service.fragmentCache.set(planKey, { buffer: fragmentBuffer, duration: plan.info.duration });
+            service.writeDiskTranscode(planKey, fragmentBuffer, { vid, quality, allowHevc }).catch(() => {});
             while (service.fragmentCache.size > 2 || [...service.fragmentCache.values()].reduce((n, item) => n + item.buffer.length, 0) > 64 * 1024 * 1024) {
               service.fragmentCache.delete(service.fragmentCache.keys().next().value);
             }

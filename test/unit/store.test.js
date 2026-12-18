@@ -106,6 +106,12 @@ test('player preferences persist with existing data and reject invalid values', 
   assert.throws(() => loaded.updatePreferences({ volume: 2 }));
   assert.throws(() => loaded.updatePreferences({ danmakuLikesPriority: 'not-a-bool' }));
   assert.throws(() => loaded.updatePreferences({ arbitrary: true }));
+  // 导航入口隐藏列表与关灯模式：合法值持久化，全隐藏/未知入口被拒
+  await loaded.updatePreferences({ navHiddenEntries: ['history', 'history', 'favorites'], lightsOff: true });
+  assert.deepEqual(new Store(dir).getPreferences().navHiddenEntries, ['history', 'favorites']);
+  assert.equal(new Store(dir).getPreferences().lightsOff, true);
+  assert.throws(() => loaded.updatePreferences({ navHiddenEntries: ['feed-comic', 'feed-real', 'hot-drama', 'real-drama', 'comic-drama', 'ai-drama', 'history', 'favorites'] }));
+  assert.throws(() => loaded.updatePreferences({ lightsOff: 'yes' }));
 });
 
 test('store converts HEIC covers to the JPEG variant on write and on read of legacy data', async t => {

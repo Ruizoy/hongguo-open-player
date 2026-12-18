@@ -17,6 +17,7 @@ const { signPlaybackV5 } = require('./playback-v5');
 const { abortError, throwIfAborted, boundedSignal, networkFailure } = require('./request-signal');
 const sm3 = require('./sm3');
 const { normalizeDownloadQuality, meetsDownloadQuality } = require('./download-quality');
+const { displayCoverUrl } = require('../cover-url');
 const localId = () => String(1000000000000000n + BigInt('0x' + crypto.randomBytes(6).toString('hex')));
 const PROCESS_NONCE = crypto.randomBytes(18).toString('base64url');
 const PROCESS_STARTED = Date.now();
@@ -39,6 +40,7 @@ const MODEL_APIS = [
     'https://api5-normal-sinfonlinec.fqnovel.com/novel/player/video_model/v1/',
 ];
 const SEARCH_API = 'https://api5-normal-sinfonlinea.fqnovel.com/reading/bookapi/search/tab/v';
+const VIDEO_DETAIL_API = 'https://api5-normal-sinfonlineb.fqnovel.com/novel/player/video_detail/v1/';
 const VIDEO_UA = 'com.phoenix.read/71332 (Linux; U; Android 16; zh_CN; 25053RT47C; Build/BP2A.250605.031.A3; Cronet/TTNetVersion:04657795 2026-01-23 QuicVersion:c67e9834 2025-09-08)';
 const SEARCH_UA = 'com.phoenix.read/72232 (Linux; U; Android 16; zh_CN; 25053RT47C; Build/BP2A.250605.031.A3)';
 const DEVICE = {
@@ -485,10 +487,12 @@ async function requestJson(url, options, deadline, signal) {
         if (timeout <= 0) throw Object.assign(new Error('App 片源请求超时'), { code: 'ETIMEDOUT' });
         let response;
         try {
+            const maxContentLength = Math.min(16 * 1024 * 1024,
+                Math.max(1024 * 1024, Number(requestOptions.maxContentLength) || 2 * 1024 * 1024));
             response = await axios({
                 ...requestOptions, url, timeout, signal, maxRedirects: 0,
                 responseType: 'text', transformResponse: [(data) => data],
-                maxContentLength: 2 * 1024 * 1024, maxBodyLength: 1024 * 1024,
+                maxContentLength, maxBodyLength: 1024 * 1024,
                 validateStatus: () => true,
             });
         } catch (error) {
@@ -928,4 +932,149 @@ function parseAppPlayModel(info, vid, options, inline, requireEncryptionMetadata
         });
 }
 
-module.exports = { fetchAppPlayUrl, signedSearchRequest, signedMetadataRequest, signedAccountRequest, parseSearchInteger, preserveLargeJsonIntegers, requestJson, SEARCH_API, SEARCH_UA };
+// App 详情分集路（移植 jackotom v9.9.5 fetchAppEpisodeList）：openhongguo
+// 匿名、官网 vid_list、preload 三路被上游限制时，签名 video_detail 是
+// 唯一能拿到完整数字分集的一路；空响应或业务码 110001 时轮换 jk 匿名
+// 身份重试（进程内身份，不落盘，与助手设备互不冲突）。
+function videoDetailRequest(identity, seriesId) {
+    const payload = JSON.stringify({
+        series_id: String(seriesId),
+        biz_param: {
+            caller_scene: 'single_col',
+            detail_page_version: 0,
+            from_video_id: '',
+            need_all_video_definition: false,
+            need_mp4_align: false,
+            source: 4,
+            video_id_type: 1,
+        },
+    });
+    const body = gzipSync(Buffer.from(payload));
+    return signedRoute(VIDEO_DETAIL_API, {
+        aid: '8662', app_name: 'novelread', version_code: '74532', version_name: '7.4.5.32',
+        update_version_code: '74532', manifest_version_code: '74532', os: 'android', ssmix: 'a',
+        channel: 'update_64', device_platform: 'android', device_type: '25053RT47C',
+        device_brand: 'Redmi', os_version: '16', os_api: '36', ac: 'wifi', language: 'zh',
+        host_abi: 'arm64-v8a', iid: identity.iid, cdid: identity.cdid, device_id: identity.device_id,
+    }, body, { auth: 'v5' }, { field21: 312 });
+}
+
+function detailContentType(value, fallback = '1004') {
+    const normalized = String(value ?? '');
+    return ['1001', '1004'].includes(normalized) ? normalized : fallback;
+}
+
+function detailBusinessCode(response) {
+    const raw = response?.code ?? response?.Code ?? response?.BaseResp?.StatusCode ?? response?.base_resp?.StatusCode;
+    const num = Number(raw);
+    return Number.isFinite(num) ? num : null;
+}
+
+const MAX_APP_DETAIL_ATTEMPTS = 4;
+
+async function fetchAppEpisodeList(seriesId, options = {}, deps = {}) {
+    throwIfAborted(options.signal);
+    const sid = String(seriesId || '');
+    if (!/^\d{1,30}$/.test(sid)) throw Object.assign(new Error('红果剧集编号无效'), { code: 'INVALID_OPTIONS' });
+    const deadline = Number(options.deadline) || (Date.now() + 9000);
+    if (deadline <= Date.now()) throw Object.assign(new Error('App 详情请求超时'), { code: 'ETIMEDOUT' });
+    const request = deps.requestJson || requestJson;
+    const getIdentity = deps.getIdentity
+        || playbackDevice.getPlaybackDevice || playbackDevice.registerPlaybackDevice;
+    const resetIdentity = deps.resetIdentity || playbackDevice.resetPlaybackDevice;
+    const canRotateIdentity = typeof resetIdentity === 'function';
+    const maxAttempts = canRotateIdentity ? MAX_APP_DETAIL_ATTEMPTS : 1;
+    let response;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        throwIfAborted(options.signal);
+        if (Date.now() >= deadline) throw Object.assign(new Error('App 详情请求超时'), { code: 'ETIMEDOUT' });
+        const identity = await getIdentity(request, { signal: options.signal });
+        throwIfAborted(options.signal);
+        const req = videoDetailRequest(identity, sid);
+        try {
+            response = await request(req.url, {
+                method: 'POST',
+                headers: req.headers,
+                data: req.body,
+                maxContentLength: 8 * 1024 * 1024,
+                preserveLargeIntegerFields: ['series_id', 'vid'],
+            }, deadline, options.signal);
+        } catch (error) {
+            throwIfAborted(options.signal);
+            if (error?.code === 'EMPTY_RESPONSE' && canRotateIdentity && attempt + 1 < maxAttempts && Date.now() < deadline) {
+                resetIdentity();
+                continue;
+            }
+            throw error;
+        }
+        throwIfAborted(options.signal);
+        const businessCode = detailBusinessCode(response);
+        if (response && Number(response.code) === 0) break;
+        if (businessCode === 110001 && canRotateIdentity && attempt + 1 < maxAttempts && Date.now() < deadline) {
+            resetIdentity();
+            continue;
+        }
+        throw Object.assign(new Error('App 详情接口拒绝请求'), {
+            code: 'BUSINESS_REJECTED',
+            ...(businessCode != null ? { businessCode } : {}),
+        });
+    }
+    const vd = response.data?.video_data;
+    if (!vd || String(vd.series_id || '') !== sid) {
+        throw Object.assign(new Error('App 详情返回的剧集与请求不一致'), { code: 'INVALID_RESPONSE' });
+    }
+    const rows = Array.isArray(vd.video_list) ? vd.video_list : [];
+    if (!rows.length) throw Object.assign(new Error('App 详情分集列表为空'), { code: 'INVALID_RESPONSE' });
+    const requestedType = detailContentType(options.content_type || options.contentType, '');
+    const seriesType = detailContentType(vd.content_type, '');
+    const seriesTitle = typeof vd.series_title === 'string' && vd.series_title ? vd.series_title : '未命名短剧';
+    const seriesCover = displayCoverUrl(vd.series_cover || vd.cover_url);
+    const nonNegativeInt = value => {
+        if (value === null || value === undefined || value === '') return null;
+        const num = Number(value);
+        return Number.isFinite(num) && num >= 0 ? Math.floor(num) : null;
+    };
+    const episodes = rows.map((item, index) => {
+        const vid = String(item?.vid || '');
+        if (!/^\d{1,30}$/.test(vid) || (item?.series_id != null && String(item.series_id) !== sid)) {
+            throw Object.assign(new Error('App 详情分集数据异常'), { code: 'INVALID_RESPONSE' });
+        }
+        const contentType = requestedType || detailContentType(item?.content_type, seriesType || '1004');
+        const vidIndex = Number(item.vid_index);
+        const epLikeCount = nonNegativeInt(item.digged_count ?? item.digg_count ?? item.like_count);
+        const epCommentCount = nonNegativeInt(item.comment_count);
+        return {
+            vid,
+            vid_index: Number.isSafeInteger(vidIndex) && vidIndex > 0 ? vidIndex : index + 1,
+            title: typeof item.title === 'string' ? item.title : '',
+            series_id: sid,
+            series_title: seriesTitle,
+            cover: displayCoverUrl(item.cover_url || item.series_cover) || seriesCover,
+            content_type: contentType,
+            web_available: null,
+            locked: item.disable_play === true,
+            ...(epLikeCount !== null ? { like_count: epLikeCount } : {}),
+            ...(epCommentCount !== null ? { comment_count: epCommentCount } : {}),
+        };
+    }).sort((a, b) => a.vid_index - b.vid_index);
+    if (new Set(episodes.map(item => item.vid)).size !== episodes.length
+        || new Set(episodes.map(item => item.vid_index)).size !== episodes.length
+        || Number(vd.episode_cnt) > episodes.length) {
+        throw Object.assign(new Error('App 详情分集列表不完整'), { code: 'INVALID_RESPONSE' });
+    }
+    const seriesDigg = nonNegativeInt(vd.digg_cnt ?? vd.series_like_count ?? vd.like_count);
+    return {
+        series_id: sid,
+        series_title: seriesTitle,
+        cover: seriesCover || (episodes[0] && episodes[0].cover) || '',
+        description: typeof vd.series_intro === 'string' ? vd.series_intro : '',
+        content_type: requestedType || seriesType || episodes[0]?.content_type || '1004',
+        total: episodes.length,
+        web_accessible_episodes: null,
+        episodes,
+        ...(seriesDigg !== null && seriesDigg > 0 ? { like_count: seriesDigg } : {}),
+        source: 'app',
+    };
+}
+
+module.exports = { fetchAppPlayUrl, fetchAppEpisodeList, videoDetailRequest, signedSearchRequest, signedMetadataRequest, signedAccountRequest, parseSearchInteger, preserveLargeJsonIntegers, requestJson, SEARCH_API, SEARCH_UA, VIDEO_DETAIL_API };

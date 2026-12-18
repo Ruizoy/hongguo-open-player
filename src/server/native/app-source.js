@@ -753,6 +753,16 @@ function cacheResponseEntries(response) {
     }
 }
 
+// 多节点竞速开关（上游 9.9.1）：默认关，偏好 raceSourceEnabled 显式开启后
+// 由服务端同步进来。竞速只在同一设备会话内对前两个 multi 节点对冲，
+// 不注册额外设备、不轮换身份；失败回退原有顺序阶梯。
+let raceSourceEnabled = false;
+function setRaceSourceEnabled(enabled) {
+    raceSourceEnabled = enabled === true;
+}
+const { createHedgedRace } = require('./app-race-source');
+const hedgedRace = createHedgedRace({ maxConcurrent: 2, hedgeDelayMs: 450 });
+
 async function runPlaybackSteps(steps, vid, payload, device, execRequestJson, deadline, signal) {
     const devKey = deviceKey(device);
     let lastError = null;
@@ -761,71 +771,99 @@ async function runPlaybackSteps(steps, vid, payload, device, execRequestJson, de
     let loggedMultiRetry = false;
     let loggedShortplay = false;
 
-    for (let i = 0; i < steps.length; i++) {
+    // 执行单个阶梯节点：有结果返回 { response }，无结果返回 null，失败抛错。
+    async function executeStep(step, stepSignal) {
+        if (step.kind === 'multi') {
+            const signed = playbackRequest(payload, device, step.apiBase);
+            const resp = await execRequestJson(signed.url, { method: 'POST', headers: signed.headers, data: signed.body }, deadline, stepSignal);
+            if (Number(resp?.Code || resp?.code || 0) !== 0) {
+                throw Object.assign(new Error('App 接口暂未提供本集播放信息'), { code: 'BUSINESS_REJECTED' });
+            }
+            cacheResponseEntries(resp);
+            const hasEntry = Boolean(resp?.data?.[vid] || entryCache.get(vid)?.entry);
+            if (hasEntry) setPreferredRoute(devKey, 'multi', step.apiBase);
+            return { response: resp, allEmpty: false };
+        }
+        if (step.kind === 'tab') {
+            const tabSigned = videoTabRequest(vid, device, step.apiBase);
+            const tabResp = await execRequestJson(tabSigned.url, { method: 'GET', headers: tabSigned.headers }, deadline, stepSignal);
+            if (Number(tabResp?.Code || tabResp?.code || 0) !== 0) {
+                throw Object.assign(new Error('App 接口暂未提供本集播放信息'), { code: 'BUSINESS_REJECTED' });
+            }
+            const modelData = tabResp?.data?.video_model_data;
+            if (modelData && typeof modelData === 'object') cacheResponseEntries({ data: modelData });
+            const entry = modelData?.[vid] || tabResp?.data?.[vid] || null;
+            if (entry) {
+                const resp = { code: 0, data: { [vid]: entry } };
+                cacheResponseEntries(resp);
+                setPreferredRoute(devKey, 'tab', step.apiBase);
+                return { response: resp, allEmpty: false };
+            }
+            return null;
+        }
+        if (step.kind === 'argus') {
+            const signed = argusRequest(payload, device);
+            const resp = await execRequestJson(signed.url, { method: 'POST', headers: signed.headers, data: signed.body }, deadline, stepSignal);
+            if (Number(resp?.Code || resp?.code || 0) !== 0) {
+                throw Object.assign(new Error('App 接口暂未提供本集播放信息'), { code: 'BUSINESS_REJECTED' });
+            }
+            const entries = resp?.data?.['1004'] ?? resp?.data;
+            const entry = entries?.[vid];
+            if (entry) {
+                const normalized = { code: 0, data: entries };
+                cacheResponseEntries(normalized);
+                setPreferredRoute(devKey, 'argus', step.apiBase);
+                return { response: normalized, allEmpty: false };
+            }
+            return null;
+        }
+        const shortSigned = shortplayRequest(vid, device, step.apiBase);
+        const shortResp = await execRequestJson(shortSigned.url, { method: 'POST', headers: shortSigned.headers, data: shortSigned.body }, deadline, stepSignal);
+        const entry = shortResp?.data?.[vid] || (shortResp?.data?.video_model ? shortResp.data : null);
+        if (entry) {
+            const resp = { code: 0, data: { [vid]: entry } };
+            cacheResponseEntries(resp);
+            setPreferredRoute(devKey, 'shortplay', step.apiBase);
+            return { response: resp, allEmpty: false };
+        }
+        return null;
+    }
+
+    let startIndex = 0;
+    // 竞速开启时：前两个 multi 节点对冲竞速（同设备、并发上限 2、取消输家），
+    // 都失败/无结果再从剩余阶梯顺序走，语义与原阶梯一致。
+    if (raceSourceEnabled && steps.length > 1 && steps[0].kind === 'multi' && steps[1].kind === 'multi'
+        && deadline - Date.now() > 0) {
+        signal.throwIfAborted();
+        try {
+            const winner = await hedgedRace.race([
+                raceSignal => executeStep(steps[0], AbortSignal.any([signal, raceSignal])),
+                raceSignal => executeStep(steps[1], AbortSignal.any([signal, raceSignal])),
+            ], signal);
+            if (winner) return winner;
+            allEmpty = false;
+        } catch (err) {
+            signal.throwIfAborted();
+            if (err.code === 'BUSINESS_REJECTED') throw err;
+            lastError = err;
+            if (err.code !== 'EMPTY_RESPONSE') {
+                allEmpty = false;
+                skipRemainingMulti = true;
+            }
+            logger.warn('AppSource', '多节点竞速未命中，回退顺序阶梯...');
+        }
+        startIndex = 2;
+    }
+
+    for (let i = startIndex; i < steps.length; i++) {
         const step = steps[i];
         if (step.kind === 'multi' && skipRemainingMulti) continue;
         signal.throwIfAborted();
         if (deadline - Date.now() <= 0) break;
 
         try {
-            if (step.kind === 'multi') {
-                const signed = playbackRequest(payload, device, step.apiBase);
-                const resp = await execRequestJson(signed.url, { method: 'POST', headers: signed.headers, data: signed.body }, deadline, signal);
-                if (Number(resp?.Code || resp?.code || 0) !== 0) {
-                    throw Object.assign(new Error('App 接口暂未提供本集播放信息'), { code: 'BUSINESS_REJECTED' });
-                }
-                cacheResponseEntries(resp);
-                const hasEntry = Boolean(resp?.data?.[vid] || entryCache.get(vid)?.entry);
-                if (hasEntry) setPreferredRoute(devKey, 'multi', step.apiBase);
-                return { response: resp, allEmpty: false };
-            }
-
-            if (step.kind === 'tab') {
-                const tabSigned = videoTabRequest(vid, device, step.apiBase);
-                const tabResp = await execRequestJson(tabSigned.url, { method: 'GET', headers: tabSigned.headers }, deadline, signal);
-                if (Number(tabResp?.Code || tabResp?.code || 0) !== 0) {
-                    throw Object.assign(new Error('App 接口暂未提供本集播放信息'), { code: 'BUSINESS_REJECTED' });
-                }
-                const modelData = tabResp?.data?.video_model_data;
-                if (modelData && typeof modelData === 'object') cacheResponseEntries({ data: modelData });
-                const entry = modelData?.[vid] || tabResp?.data?.[vid] || null;
-                if (entry) {
-                    const resp = { code: 0, data: { [vid]: entry } };
-                    cacheResponseEntries(resp);
-                    setPreferredRoute(devKey, 'tab', step.apiBase);
-                    return { response: resp, allEmpty: false };
-                }
-                allEmpty = false;
-                continue;
-            }
-
-            if (step.kind === 'argus') {
-                const signed = argusRequest(payload, device);
-                const resp = await execRequestJson(signed.url, { method: 'POST', headers: signed.headers, data: signed.body }, deadline, signal);
-                if (Number(resp?.Code || resp?.code || 0) !== 0) {
-                    throw Object.assign(new Error('App 接口暂未提供本集播放信息'), { code: 'BUSINESS_REJECTED' });
-                }
-                const entries = resp?.data?.['1004'] ?? resp?.data;
-                const entry = entries?.[vid];
-                if (entry) {
-                    const normalized = { code: 0, data: entries };
-                    cacheResponseEntries(normalized);
-                    setPreferredRoute(devKey, 'argus', step.apiBase);
-                    return { response: normalized, allEmpty: false };
-                }
-                allEmpty = false;
-                continue;
-            }
-
-            const shortSigned = shortplayRequest(vid, device, step.apiBase);
-            const shortResp = await execRequestJson(shortSigned.url, { method: 'POST', headers: shortSigned.headers, data: shortSigned.body }, deadline, signal);
-            const entry = shortResp?.data?.[vid] || (shortResp?.data?.video_model ? shortResp.data : null);
-            if (entry) {
-                const resp = { code: 0, data: { [vid]: entry } };
-                cacheResponseEntries(resp);
-                setPreferredRoute(devKey, 'shortplay', step.apiBase);
-                return { response: resp, allEmpty: false };
-            }
+            const result = await executeStep(step, signal);
+            if (result) return result;
             allEmpty = false;
         } catch (err) {
             signal.throwIfAborted();
@@ -1186,4 +1224,4 @@ async function fetchAppPlayUrl(vid, options = {}) {
     return await parseEntryPlayInfo(vid, currentEntry, requestedQuality, allowLowerQuality, deadline, signal, options.allowBytevc2 === true, allowHevc, allowHevcTranscode);
 }
 
-module.exports = { fetchAppPlayUrl, clearEntryCache, isHevcCodec, signedSearchRequest, signedMetadataRequest, parseSearchInteger, requestJson, playbackRequest, shortplayRequest, videoTabRequest, argusRequest, SEARCH_API, SEARCH_UA, openhongguoResolve: null, jkFetchAppPlayUrl: null };
+module.exports = { fetchAppPlayUrl, setRaceSourceEnabled, clearEntryCache, isHevcCodec, signedSearchRequest, signedMetadataRequest, parseSearchInteger, requestJson, playbackRequest, shortplayRequest, videoTabRequest, argusRequest, SEARCH_API, SEARCH_UA, openhongguoResolve: null, jkFetchAppPlayUrl: null };

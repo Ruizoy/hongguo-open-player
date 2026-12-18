@@ -271,6 +271,14 @@ function createOpenhongguoSource({
     throwIfAborted(options.signal);
     const sid = String(seriesId);
     if (!/^\d{1,30}$/.test(sid)) throw Object.assign(new Error('红果剧集编号无效'), { code: 'INVALID_OPTIONS' });
+    // 冷却闸门（jackotom 9.8）：匿名受限后 60 秒内不再真发请求，
+    // 否则每次进剧都刷新受限窗口；直接抛错让上层走 App 详情等回退路。
+    if (now() < anonymousLimitedUntil) {
+      throw Object.assign(new Error('openhongguo 匿名设备暂时受限，已跳过本次请求'), {
+        code: 'ANONYMOUS_LIMITED',
+        cooldown: true,
+      });
+    }
     const client = await withAbort(getClient(), options.signal);
     let details;
     try {
@@ -333,7 +341,16 @@ function createOpenhongguoSource({
     };
   }
 
-  return { resolve, list };
+  async function resetDevice(options = {}) {
+    throwIfAborted(options.signal);
+    const client = await withAbort(getClient(), options.signal);
+    if (typeof client.resetDevice !== 'function') return false;
+    await withAbort(client.resetDevice(), options.signal);
+    anonymousLimitedUntil = 0;
+    return true;
+  }
+
+  return { resolve, list, resetDevice };
 }
 
 const provider = createOpenhongguoSource();
@@ -346,4 +363,5 @@ module.exports = {
   createOpenhongguoSource,
   fetchOpenhongguoPlayInfo: (...args) => provider.resolve(...args),
   fetchEpisodeList: (...args) => provider.list(...args),
+  resetOpenhongguoDevice: (...args) => provider.resetDevice(...args),
 };

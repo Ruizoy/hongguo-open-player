@@ -12,6 +12,7 @@ const logger = require('./services/logger');
 
 // 后台预转码开关默认开（偏好设置 background_compat_transcode 未存过视为开）。
 streamService.setBackgroundPrefetchEnabled(storeService.getPreferences().background_compat_transcode !== false);
+require('./native/app-source').setRaceSourceEnabled(storeService.getPreferences().raceSourceEnabled === true);
 
 const app = express();
 const PORT = process.env.PORT || 8899;
@@ -171,6 +172,15 @@ app.post('/api/device/reset', async (_req, res) => {
     const danmakuService = require('./native/danmaku');
     logger.info('Device', '收到用户主动更换设备指令，开始注册全新的独立匿名设备...');
     const newDevice = await getPlaybackDevice.rotateDevice(requestJson);
+    // 分集三路用的不是上面这个目录/搜索身份：openhongguo 匿名档案与
+    // jk App 详情身份也要一并重置，否则重置按钮对分集失败毫无作用。
+    let openhongguoReset = false;
+    try {
+      openhongguoReset = await require('./native/openhongguo-source').resetOpenhongguoDevice();
+    } catch (resetError) {
+      logger.warn('Device', `openhongguo 身份重置失败: ${resetError.message}`);
+    }
+    require('./native/jk/playback-device').resetPlaybackDevice();
     danmakuService.resetDanmakuCache();
     logger.info('Device', `新设备生成成功: device_id=${newDevice.device_id}, iid=${newDevice.iid}`);
     res.set('Cache-Control', 'no-store');
@@ -180,7 +190,9 @@ app.post('/api/device/reset', async (_req, res) => {
         device_id: newDevice.device_id,
         iid: newDevice.iid,
         created_at: newDevice.created_at
-      }
+      },
+      openhongguo_reset: openhongguoReset,
+      app_detail_identity_reset: true
     });
   } catch (err) {
     sendApiError(res, err);
@@ -246,7 +258,7 @@ app.get('/api/series/:seriesId/seasons', async (req, res) => {
 app.get('/api/series/:seriesId', async (req, res) => {
   try {
     const { seriesId } = req.params;
-    const detail = await dramaService.getSeriesDetail(seriesId);
+    const detail = await dramaService.getSeriesDetail(seriesId, { resume: req.query.resume === '1' });
     // 注入用户本地观看历史及收藏状态
     const savedProgress = storeService.getSeriesProgress(seriesId);
     const isFav = storeService.isFavorite(seriesId);
@@ -312,6 +324,7 @@ app.post('/api/preferences', async (req, res) => {
   try {
     const prefs = await storeService.updatePreferences(req.body);
     streamService.setBackgroundPrefetchEnabled(prefs.background_compat_transcode !== false);
+    require('./native/app-source').setRaceSourceEnabled(prefs.raceSourceEnabled === true);
     res.json(prefs);
   }
   catch (err) { sendApiError(res, err); }
@@ -413,6 +426,41 @@ app.post('/api/client-log', (req, res) => {
 /**
  * 9. 系统诊断与日志排查接口
  */
+// 播放诊断（一键复制反馈）：汇总版本/平台/助手状态/脱敏日志，绝不含凭据与完整设备 ID
+app.get('/api/system/diagnostics', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  let deviceId = '';
+  try {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const dataDir = process.env.HONGGUO_DATA_DIR || path.join(__dirname, '../../data');
+    deviceId = JSON.parse(fs.readFileSync(path.join(dataDir, 'device.json'), 'utf8'))?.device_id || '';
+  } catch (_) { /* 未注册设备时留空，诊断不触发注册 */ }
+  const { collectDiagnostics } = require('./services/diagnostics');
+  res.json(collectDiagnostics({
+    version: require('../../package.json').version,
+    preferences: storeService.getPreferences(),
+    recentLogs: logger.getRecentLogs(80),
+    deviceId
+  }));
+});
+
+// 窗口置顶/小窗模式：Electron 主进程注册了桥才可用，浏览器模式返回不可用
+app.get('/api/system/window', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const control = global.__hongguoWindowControl;
+  res.json(control ? control.getState() : { available: false, alwaysOnTop: false, smallWindow: false });
+});
+app.post('/api/system/window', (req, res) => {
+  const control = global.__hongguoWindowControl;
+  if (!control) return res.json({ available: false, alwaysOnTop: false, smallWindow: false });
+  const action = req.body?.action;
+  if (!['toggle-top', 'toggle-small', 'small', 'restore'].includes(action)) {
+    return res.status(400).json({ error: '无效的窗口操作' });
+  }
+  res.json(control.apply(action));
+});
+
 app.get('/api/system/logs', (req, res) => {
   const limit = Math.min(500, Math.max(10, Number(req.query?.limit) || 100));
   res.json({

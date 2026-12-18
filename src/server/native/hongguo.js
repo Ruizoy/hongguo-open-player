@@ -507,35 +507,89 @@ async function fetchEpisodeListFromWeb(seriesId, deadline = 0) {
 }
 
 const OPENHONGGUO_LIST_TIMEOUT_MS = 9000;
+const APP_DETAIL_LIST_TIMEOUT_MS = 9000;
 
-async function fetchEpisodeListFromOpenhongguo(seriesId, deadline = 0) {
-  const budget = deadline
-    ? Math.min(OPENHONGGUO_LIST_TIMEOUT_MS, deadline - Date.now())
-    : OPENHONGGUO_LIST_TIMEOUT_MS;
-  if (budget <= 0) throw new Error('加载超时或连接中断');
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), budget);
-  try {
-    return await require('./openhongguo-source').fetchEpisodeList(seriesId, { signal: controller.signal });
-  } finally {
-    clearTimeout(timer);
+function describeListSourceError(error) {
+  const code = String(error?.code || '');
+  const message = String(error?.message || '');
+  if (code === 'ETIMEDOUT' || code === 'ECONNABORTED' || code === 'TIMEOUT' || error?.name === 'TimeoutError'
+      || /超时|timeout/i.test(message)) return '请求超时';
+  if (code === 'ERR_CANCELED' || /aborted|canceled/i.test(message)) return '加载超时或连接中断';
+  if (code === 'ANONYMOUS_LIMITED') return '匿名设备暂时受限';
+  if (code === 'DEVICE_REJECTED') return '匿名设备被拒';
+  if (code === 'DEVICE_REGISTRATION_FAILED') return '匿名设备注册失败';
+  if (code === 'RATE_LIMITED') return '请求过于频繁';
+  if (code === 'BUSINESS_REJECTED') return '接口暂时拒绝请求';
+  if (code === 'EMPTY_RESPONSE') return '接口返回空响应';
+  if (code === 'SECURITY_BLOCKED') return '请求被安全校验阻止';
+  if (code === 'INVALID_OPTIONS') return '剧集编号无效';
+  if (code === 'INVALID_RESPONSE') return '分集列表不完整或数据异常';
+  if (code === 'CONTENT_UNAVAILABLE') return '剧集暂不可用';
+  if (['ENOTFOUND', 'EAI_AGAIN', 'ECONNRESET', 'ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH', 'EPIPE', 'ERR_NETWORK', 'TRANSPORT'].includes(code)) {
+    return '网络连接失败';
   }
+  return '暂不可用';
 }
 
-async function fetchEpisodeListFresh(seriesId, { deadline = 0 } = {}) {
-  // 官网 vid_list 已缩水为 3 集预览且 ID 改为混淆 v1_ 令牌（jackotom #217），
-  // 分集首选 openhongguo 社区 SDK 的 getSeriesBatch（完整数字分集），
-  // 失败再走官网页面 → preload 旧接口（同 jackotom v8.5 的链路顺序）。
+async function fetchEpisodeListFresh(seriesId, { deadline = 0, content_type } = {}, deps = {}) {
+  // 分集顺序（jackotom v9.9.5）：openhongguo 匿名 → App 详情（签名
+  // video_detail，空响应/110001 轮换身份）→ 官网页面 → preload 旧接口。
+  // 官网 vid_list 已缩水为混淆预览、匿名与 preload 常被上游回空，
+  // App 详情是三路受限时唯一能拿到完整数字分集的兜底。
+  const { boundedSignal, abortError } = require('./jk/request-signal');
+  const openhongguoList = deps.openhongguoList
+    || ((sid, opts) => require('./openhongguo-source').fetchEpisodeList(sid, opts));
+  const appList = deps.appList
+    || ((sid, opts) => require('./jk/app-source').fetchAppEpisodeList(sid, opts));
+  const webList = deps.webList || fetchEpisodeListFromWeb;
+  const preloadCall = deps.preloadCall
+    || ((body, dl) => apiCall("/novel/player/multi_video_detail/preload/v1", body, 3, 25000, dl));
+
   let ohgError;
-  try {
-    return await fetchEpisodeListFromOpenhongguo(seriesId, deadline);
-  } catch (error) {
-    ohgError = error;
-    logger.warn('HongguoNative', `openhongguo 分集获取未命中，回退官网: seriesId=${seriesId}, 原因: ${error.message}`);
+  const remaining = deadline ? deadline - Date.now() : OPENHONGGUO_LIST_TIMEOUT_MS;
+  if (deadline && remaining <= 0) {
+    ohgError = Object.assign(new Error('请求超时'), { code: 'ETIMEDOUT' });
+  } else {
+    const sdkTimeout = deadline
+      ? Math.min(OPENHONGGUO_LIST_TIMEOUT_MS, Math.max(1, Math.floor(remaining * 0.5)))
+      : OPENHONGGUO_LIST_TIMEOUT_MS;
+    const budget = boundedSignal(undefined, sdkTimeout);
+    try {
+      return await openhongguoList(seriesId, { deadline, content_type, signal: budget.signal });
+    } catch (error) {
+      ohgError = budget.signal.aborted ? abortError(budget.signal) : error;
+      logger.warn('HongguoNative', `openhongguo 分集获取未命中，回退App详情: seriesId=${seriesId}, 原因: ${ohgError.message}`);
+    } finally {
+      budget.dispose();
+    }
   }
+
+  let appError = null;
+  const appRemaining = deadline ? deadline - Date.now() : APP_DETAIL_LIST_TIMEOUT_MS;
+  if (deadline && appRemaining <= 0) {
+    appError = Object.assign(new Error('请求超时'), { code: 'ETIMEDOUT' });
+  } else {
+    const appTimeout = deadline
+      ? Math.min(APP_DETAIL_LIST_TIMEOUT_MS, Math.max(1, Math.floor(appRemaining * 0.6)))
+      : APP_DETAIL_LIST_TIMEOUT_MS;
+    const appBudget = boundedSignal(undefined, appTimeout);
+    try {
+      return await appList(seriesId, {
+        deadline: Date.now() + appTimeout,
+        content_type,
+        signal: appBudget.signal,
+      });
+    } catch (error) {
+      appError = appBudget.signal.aborted ? abortError(appBudget.signal) : error;
+      logger.warn('HongguoNative', `App详情分集获取未命中，回退官网: seriesId=${seriesId}, 原因: ${appError.message}`);
+    } finally {
+      appBudget.dispose();
+    }
+  }
+
   let webError;
   try {
-    return await fetchEpisodeListFromWeb(seriesId, deadline);
+    return await webList(seriesId, deadline);
   } catch (error) {
     webError = error;
     logger.warn('HongguoNative', `官网网页分集获取未命中，回退至App备用接口: seriesId=${seriesId}, 原因: ${error.message}`);
@@ -547,9 +601,9 @@ async function fetchEpisodeListFresh(seriesId, { deadline = 0 } = {}) {
   };
   let j;
   try {
-    j = await apiCall("/novel/player/multi_video_detail/preload/v1", body, 3, 25000, deadline);
+    j = await preloadCall(body, deadline);
   } catch (e) {
-    throw new Error(`获取分集失败：openhongguo（${ohgError.message}），官网数据源（${webError.message}），备用接口（${e.message}）`);
+    throw new Error(`获取分集失败：openhongguo（${describeListSourceError(ohgError)}），App详情（${describeListSourceError(appError)}），官网数据源（${webError.message}），备用接口（${e.message}）`);
   }
   if (!j || j.code !== 0) {
     throw new Error("detail API 失败: " + JSON.stringify(j || {}).slice(0, 200));
@@ -1251,6 +1305,7 @@ function decryptMp4File(srcPath, dstPath, key) {
 module.exports = {
   resolveSeriesId,
   fetchEpisodeList,
+  fetchEpisodeListFresh,
   fetchEpisodeListFromWeb,
   fetchPlayUrlSingle,
   fetchPlayUrlFromWeb,
