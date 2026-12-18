@@ -104,3 +104,15 @@ test('runLegacyMigration without legacy data does not mark or throw', () => {
   assert.equal(store.state.settings.legacy_migration, undefined);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('runLegacyMigration tolerates UTF-8 BOM in user_data.json', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hg-legacy-bom-'));
+  const userDataDir = path.join(dir, '红果开源播放器');
+  fs.mkdirSync(path.join(userDataDir, 'data'), { recursive: true });
+  fs.writeFileSync(path.join(userDataDir, 'data', 'user_data.json'), '\uFEFF' + JSON.stringify(legacy));
+  const store = fakeStore();
+  const result = runLegacyMigration({ store, env: {}, userDataDir, appDataDir: dir, execDir: dir, log: { log() {}, warn() {} }, now: 7000 });
+  assert.equal(result.status, 'migrated');
+  assert.equal(store.state.playback['111'].vid_index, 5);
+  fs.rmSync(dir, { recursive: true, force: true });
+});

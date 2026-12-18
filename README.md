@@ -1,4 +1,4 @@
-> **红果开源播放器 2.0（换底座，未发布 alpha）**：本仓库基于
+> **红果开源播放器 2.0（换底座）**：本仓库基于
 > [jackotom/hongguo-drama](https://github.com/jackotom/hongguo-drama) v9.9.5
 > （GPL-3.0）换底座改造，品牌与更新源指向 Ruizoy/hongguo-open-player，
 > 旧版 1.x 数据首次启动自动迁移。细节见 [REBASE.md](REBASE.md)。

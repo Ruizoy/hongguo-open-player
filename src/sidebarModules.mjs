@@ -8,10 +8,8 @@ export const SIDEBAR_MODULE_ITEMS = [
   { id: 'download', label: '搜索短剧', group: 'main' },
   { id: 'player', label: '我的剧库', group: 'main' },
   { id: 'history', label: '观看记录', group: 'main' },
-  { id: 'manager', label: '下载管理', group: 'main' },
   { id: 'account', label: '红果账号', group: 'main' },
   { id: 'diagnostics', label: '播放诊断', group: 'main' },
-  { id: 'collapse', label: '收起菜单', group: 'tools' },
   { id: 'theme', label: '视觉风格', group: 'tools' },
   { id: 'update', label: '检查更新', group: 'tools' },
 ];

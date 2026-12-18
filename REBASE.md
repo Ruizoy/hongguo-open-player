@@ -1,17 +1,14 @@
-# 换底座正式改造（2.0.0-alpha.1）
+# 换底座正式改造（2.0.0）
 
 底座：jackotom/hongguo-drama v9.9.5（GPL-3.0，见 LICENSE/NOTICE，未改动）。
 本项目：Ruizoy/hongguo-open-player，appId `com.zfdang.hongguo.openplayer`，
 productName「红果开源播放器」。原型阶段记录见 REBASE-PROTOTYPE.md。
 
-## 版本号：2.0.0-alpha.1
+## 版本号：2.0.0
 
 - 换底座是破坏性大版本，旧版 1.2.7 → 2.0.0；`2.0.0 > 1.2.7`，
   旧版在线更新的 latest.json 版本比较能正确识别为新版。
-- `-alpha.1` 表示未发布：electron-updater `allowPrerelease=false`，
-  不会把 alpha 当正式更新推送；应用内更新检查的版本比较已支持
-  预发布后缀（2.0.0-alpha.1 < 2.0.0，正式版发布后 alpha 用户能收到提示）。
-- 正式发布时去掉后缀发 v2.0.0。
+- 正式版 v2.0.0；应用内更新检查的版本比较支持预发布后缀。
 
 ## 在线更新选型：electron-updater（指向 Rui 仓库）
 
@@ -80,7 +77,7 @@ appData 下「红果开源播放器」/「hongguo-open-player」的 data/、
   linux executableName hongguo-open-player；win icon build/icon.ico。
 - 图标换 Rui 版：build/icon.ico 来自旧版发布包；build/icon.png 由
   icon.ico 的 256px 帧放大到 512（旧仓库 build/ 下无 icon.png/icns
-  原文件，1024 主图待补，mac 图标暂用 icon.png 生成）。
+  原文件，1024 主图已由 512 放大生成 build/icon-1024.png）。
 - 下载残留文案中性化（只改文案不删代码）：Browse 详情抽屉
   「已下载 x 集/待下载」→「共 x 集/已选 x 集，点选集数直接播放」，
   移动端提示→「点选集数直接播放」；Player 统计→「第 x 集 · 共 y 集」。

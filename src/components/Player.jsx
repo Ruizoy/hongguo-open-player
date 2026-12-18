@@ -13,7 +13,6 @@ import { PICTURE_MODES, normalizePictureMode } from '../playerDisplay.mjs';
 import { SHORTCUT_ACTIONS, adjustPlaybackRate, formatShortcut, ignoresPlaybackShortcut, readShortcuts, shortcutKey, subscribeShortcuts } from '../shortcuts';
 import CommunityPanel from './CommunityPanel';
 import SequelFinder from './SequelFinder';
-import NasDownload from './NasDownload';
 import CastPanel from './CastPanel';
 import VideoEnhancement, { usePlaybackGpuState, useVideoEnhancement } from './VideoEnhancement';
 import SeriesPicker from './SeriesPicker';
@@ -2603,13 +2602,6 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
         >{t("切换剧集")}<span className="series-count">{t(seriesList.length)}</span>
           <ChevronDown size={15} />
         </button>}
-          {!mobile && <button className="btn btn-outline player-download-jump" aria-controls="player-management"
-            onClick={() => {
-              if (portrait) setEpisodesOpen(true);
-              requestAnimationFrame(() => downloadToolsRef.current?.scrollIntoView({
-                behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ? 'instant' : 'smooth', block: 'center',
-              }));
-            }}><Download size={15} />{t("下载管理")}</button>}
         </div>
         </div>
       </div>
@@ -2888,7 +2880,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
             ) : current ? (
               <>
                 <Film size={34} />
-                <p>{t("第 {0} 集 · {1}", [current.vid_index, t(current.status === 'downloading' ? '正在下载' : current.status === 'pending' ? '排队中' : '尚未下载')])}
+                <p>{t("第 {0} 集 · {1}", [current.vid_index, t(current.status === 'downloading' ? '正在准备' : current.status === 'pending' ? '排队中' : '等待播放')])}
                 </p>
                 {current.status === 'downloading' && (
                   <div className="player-wait-bar">
@@ -2897,11 +2889,9 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
                 )}
                 <div className="player-placeholder-actions">
                   <button className="btn btn-primary" onClick={() => startOnlinePlay(current.vid_index)}>
-                    <Play size={15} />{t("在线播放（不下载）")}</button>
-                  <button className="btn btn-outline" disabled={qualityLoading} onClick={() => downloadEpisode(current.vid_index)}>
-                    <Download size={15} />{t("下载本集")}</button>
+                    <Play size={15} />{t("在线播放")}</button>
                 </div>
-                <span className="player-placeholder-sub">{t("在线播放不保存到下载目录，准备产生的临时文件会自动清理")}</span>
+                <span className="player-placeholder-sub">{t("在线播放，准备产生的临时文件会自动清理")}</span>
               </>
             ) : (
               <>
@@ -2978,7 +2968,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
             {t("《{0}》第 {1} 集", [detail?.series_title || '', current.vid_index])}</span>
           {current.title && <span className="player-now-sub">{current.title}</span>}
           <span className={`player-now-status status-${current.status}`}>
-            {t(current.locked ? '锁定' : current.status === 'completed' ? '可播放' : current.status === 'downloading' ? `下载中 ${current.progress || 0}%` : current.status === 'pending' ? '排队中' : '未下载')}
+            {t(current.locked ? '锁定' : current.status === 'completed' ? '可播放' : current.status === 'downloading' ? `下载中 ${current.progress || 0}%` : current.status === 'pending' ? '排队中' : '可在线播放')}
           </span>
         </div>
       )}
@@ -3012,13 +3002,8 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
                   ? '点击播放（本地）'
                   : ep.status === 'downloading' || ep.status === 'pending'
                   ? '下载继续，点击在线播放'
-                  : '点击在线播放（不下载）· 双击加入下载')
+                  : '点击在线播放')
               }
-              onDoubleClick={() => {
-                if (mobile || ep.status === 'completed') return;
-                clearTimeout(episodeClickTimer.current);
-                downloadEpisode(ep.vid_index);
-              }}
             >
               <span className="ep-num">{t(ep.vid_index)}</span>{ep.locked && <span className="ep-lock-label">{t("锁定")}</span>}
               {ep.status === 'completed' && <Check size={11} className="ep-badge" />}
@@ -3032,43 +3017,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
       </div>
 
       <div className="player-tips">{t("快捷键：")}{SHORTCUT_ACTIONS.map(action => `${formatShortcut(shortcuts[action.id], t)} ${t(action.label)}`).join(' · ')}{t("。可在设置中更改。")}<br />
-        <b>{t("未锁定的灰色分集点一下即可在线播放")}</b>{t("（不保存到下载目录）；双击才加入下载队列。 连播时遇到未下载的集会自动转在线播放。")}</div>
-
-      <div className="player-management" id="player-management" ref={downloadToolsRef} hidden={actionsHidden}>
-        <h3 id="player-download-heading">{t("下载清晰度")}</h3>
-        <div className="player-management-actions">
-            <select className="input-field" aria-labelledby="player-download-heading" value={downloadQuality} disabled={qualityLoading}
-              title={t("手动下载及自动画质的下载回退使用此项。红果片源所选清晰度不可用或下载失败时，自动尝试更低清晰度，并在下载管理中提示；已有文件保留。")}
-              onChange={(event) => setDownloadQuality(event.target.value)}>
-              {DOWNLOAD_QUALITY_OPTIONS.map(quality => <option key={quality} value={quality}>{t(downloadQualityLabel(quality))}</option>)}
-            </select>
-          <button className="btn btn-outline" onClick={() => downloadMissing()} disabled={qualityLoading}>
-            <Download size={15} />{t("下载未完成集")}</button>
-          <button
-            className="btn btn-primary"
-            onClick={openMergeDialog}
-            disabled={merging || playableCount === 0}
-            title={t("把已下载的分集合并成单个 mp4，方便一次性看完")}
-          >
-            <Layers size={15} />
-            {t(merging ? '提交中...' : '合并导出全集')}
-          </button>
-          <button className="btn btn-outline" onClick={() => downloadEpisode(current.vid_index)}
-            disabled={qualityLoading || !current || current.locked || current.status === 'completed'}>
-            <Download size={15} />{t("下载本集")}</button>
-          {[5, 10].map(count => (
-            <button key={count} className="btn btn-outline" onClick={() => downloadMissing(count)}
-              disabled={qualityLoading || !current || !episodes.some(ep => ep.vid_index > current.vid_index)}
-              title={t(`从当前集的下一集开始，最多下载 ${count} 集；跳过已完成和锁定集数`)}>
-              <Download size={15} />{t("下载后")}{t(count)}{t("集")}</button>
-          ))}
-          <button className="btn btn-outline" onClick={downloadFollowing}
-            disabled={qualityLoading || !current || followingDownload}
-            title={t("包含当前集，下载至末集；跳过已完成、已排队和锁定集数")}>
-            <Download size={15} />{t(followingDownload ? '提交中…' : '从本集下载至末集')}
-          </button>
-        </div>
-      </div>
+        <b>{t("未锁定的灰色分集点一下即可在线播放")}</b>{t("，连播时自动在线播放下一集。")}</div>
 
       </section>
       </div>
@@ -3077,12 +3026,11 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
         {!mobile && <CastPanel seriesId={activeSeriesId} episode={current} title={detail?.series_title} videoRef={videoRef} />}
         {/^[0-9]{6,30}$/.test(String(activeSeriesId)) ? (
           <CommunityPanel seriesId={activeSeriesId} episodeId={current?.vid} title={detail?.series_title || ''} cover={detail?.cover || ''}
-            trailingAction={<NasDownload seriesId={activeSeriesId} quality={downloadQuality} disabled={qualityLoading} />}>
+>
             <SequelFinder seriesId={activeSeriesId} active={active && !actionsHidden} />
           </CommunityPanel>
         ) : <div className="player-footer-tools">
           <SequelFinder seriesId={activeSeriesId} active={active && !actionsHidden} />
-          <NasDownload seriesId={activeSeriesId} quality={downloadQuality} disabled={qualityLoading} />
         </div>}
       </div>
       {toast && <div className="dm-toast dm-toast-success" onClick={() => setToast(null)}>

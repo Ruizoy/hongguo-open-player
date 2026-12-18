@@ -33,7 +33,7 @@ export default function SidebarModulesSettings() {
   return (
     <div className="settings-group sidebar-modules-group">
       <div className="sidebar-modules-header">
-        <label className="settings-label">{t('侧边栏功能模块')}</label>
+        <label className="settings-label">{t('顶栏功能模块')}</label>
         <button
           type="button"
           className="btn btn-outline btn-sm"
@@ -62,7 +62,7 @@ export default function SidebarModulesSettings() {
           );
         })}
       </div>
-      <p className="settings-hint">{t('自由开启或关闭侧边栏功能入口，立即生效并记住；“软件设置”始终保留。')}</p>
+      <p className="settings-hint">{t('自由开启或关闭顶栏功能入口，立即生效并记住；“软件设置”始终保留。')}</p>
     </div>
   );
 }

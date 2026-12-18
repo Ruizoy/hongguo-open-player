@@ -154,7 +154,7 @@ function runLegacyMigration({ store, env, userDataDir, appDataDir, execDir, log 
     for (const file of candidates) {
       try {
         if (!fs.existsSync(file)) continue;
-        const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+        const parsed = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
         if (isRecord(parsed) && (isRecord(parsed.history) || isRecord(parsed.favorites))) {
           legacy = parsed;
           source = file;

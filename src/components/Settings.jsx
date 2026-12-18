@@ -432,11 +432,11 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
     <div className="settings-container">
       <div className="settings-header">
         <Settings size={22} />
-        <div><h2>{t("设置")}</h2><p className="page-description">{t("让下载、保存和网络连接，按你的习惯运行。")}</p></div>
+        <div><h2>{t("设置")}</h2><p className="page-description">{t("让播放和网络连接，按你的习惯运行。")}</p></div>
       </div>
 
       <section className="settings-card" aria-label={t("外观设置")}><AppearanceSettings active={active} /></section>
-      <section className="settings-card" aria-label={t("侧边栏模块设置")}><SidebarModulesSettings /></section>
+      <section className="settings-card" aria-label={t("顶栏模块设置")}><SidebarModulesSettings /></section>
       <fieldset className="settings-card" disabled={saving} aria-label={t("网络代理")}>
         <div className="settings-group">
           <label className="settings-label">{t("网络代理")}</label>
@@ -568,7 +568,7 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
             } catch (error) { setSaveError(error.message || '来源链接打开失败'); }
           }}>{t("弹幕实现参考 dawei233/hongguo-drama（GPL-3.0）")}</button>
         </div>
-        <div className="settings-group">
+        <div className="settings-group" hidden style={{display:'none'}}>
           <label className="settings-label">{t("下载目录")}</label>
           <div className="folder-row">
             <input
@@ -587,7 +587,7 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
             onChange={event => update('download_metadata', event.target.checked)} /><span className="proxy-switch-text">{t("普通下载保存整剧资料")}<em>{t("自动随视频保存封面、简介和 tvshow.nfo，不生成分集 NFO。可将下载目录设为已挂载的 NAS，程序会自动建剧名文件夹，无需再使用“下载到 NAS”。普通下载仍遵循看完自动删除设置。")}</em></span></label>
         </div>
 
-        <div className="settings-group">
+        <div className="settings-group" hidden style={{display:'none'}}>
           <label className="settings-label">{t("文件命名规则")}</label>
           <div className="preset-row">
             {FORMAT_PRESETS.map((p) => (
@@ -610,7 +610,7 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
           <p className="settings-hint">{t("可用变量：")}<code>{t("剧名")}</code> · <code>{t("集数")}</code>{t("（如 001）· ")}<code>{t("标题")}</code>{t("。每集保留独立集号，避免同名覆盖。")}</p>
         </div>
 
-        <div className="settings-group">
+        <div className="settings-group" hidden style={{display:'none'}}>
           <label className="settings-label" htmlFor="default-download-quality">{t("默认下载清晰度")}</label>
           <select id="default-download-quality" className="input-field select-field"
             value={normalizeSavedDownloadQuality(settings.download_quality)} aria-describedby="default-download-quality-hint"
@@ -620,7 +620,7 @@ function SettingsPage({ active = true, preview = false, appInfo = null, wakeRegi
           <p className="settings-hint" id="default-download-quality-hint">{t("保存后用于新建下载任务，也可在下载时单独选择。红果片源所选清晰度不可用或下载失败时，自动尝试更低清晰度，并在下载管理中提示；已有文件不自动删除或覆盖。")}</p>
         </div>
 
-        <div className="settings-group">
+        <div className="settings-group" hidden style={{display:'none'}}>
           <label className="settings-label">{t("最大并发下载数")}</label>
           <select
             className="input-field select-field"

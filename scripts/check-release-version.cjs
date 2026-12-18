@@ -22,7 +22,7 @@ for (const flags of [{ prerelease: true }, { draft: true }]) {
 }
 const pkg = require('../package.json');
 const lock = require('../package-lock.json');
-assert.equal(pkg.version, '2.0.0-alpha.1', 'Rebase alpha target must be 2.0.0-alpha.1');
+assert.equal(pkg.version, '2.0.0', 'Rebase release target must be 2.0.0');
 assert.equal(pkg.build.buildVersion, '2.0.0', 'Desktop build target must be 2.0.0');
 assert.equal(lock.version, pkg.version, 'Lockfile version must match the release');
 assert.equal(lock.packages[''].version, pkg.version, 'Lockfile root package must match the release');
@@ -206,5 +206,5 @@ for (const tag of ['v9.9.4', '9.9.4']) assert.equal(availableRelease({ tag_name:
 assert.equal(availableRelease({ tag_name: 'v9.9.5' }, '9.9.4').version, '9.9.5');
 for (const tag of ['v9.9.5', '9.9.5']) assert.equal(availableRelease({ tag_name: tag }, '9.9.5'), null);
 
-console.log(`PASS ${checks} version pairs, equivalent versions, invalid versions and unpublished releases (2.0.0-alpha.1 rebase target)`);
+console.log(`PASS ${checks} version pairs, equivalent versions, invalid versions and unpublished releases (2.0.0 rebase target)`);
 
