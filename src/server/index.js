@@ -172,6 +172,15 @@ app.post('/api/device/reset', async (_req, res) => {
     const danmakuService = require('./native/danmaku');
     logger.info('Device', '收到用户主动更换设备指令，开始注册全新的独立匿名设备...');
     const newDevice = await getPlaybackDevice.rotateDevice(requestJson);
+    // 分集三路用的不是上面这个目录/搜索身份：openhongguo 匿名档案与
+    // jk App 详情身份也要一并重置，否则重置按钮对分集失败毫无作用。
+    let openhongguoReset = false;
+    try {
+      openhongguoReset = await require('./native/openhongguo-source').resetOpenhongguoDevice();
+    } catch (resetError) {
+      logger.warn('Device', `openhongguo 身份重置失败: ${resetError.message}`);
+    }
+    require('./native/jk/playback-device').resetPlaybackDevice();
     danmakuService.resetDanmakuCache();
     logger.info('Device', `新设备生成成功: device_id=${newDevice.device_id}, iid=${newDevice.iid}`);
     res.set('Cache-Control', 'no-store');
@@ -181,7 +190,9 @@ app.post('/api/device/reset', async (_req, res) => {
         device_id: newDevice.device_id,
         iid: newDevice.iid,
         created_at: newDevice.created_at
-      }
+      },
+      openhongguo_reset: openhongguoReset,
+      app_detail_identity_reset: true
     });
   } catch (err) {
     sendApiError(res, err);
