@@ -1,63 +1,144 @@
 {
   "name": "hongguo-open-player",
-  "version": "1.2.7",
-  "description": "红果开源播放器原生桌面版 (支持 macOS / Windows 跨平台原生应用 / 实时流式解密 / 沉浸式竖屏观影)",
-  "main": "src/electron/main.js",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/zfdang/hongguo-open-player.git"
-  },
-  "author": "",
-  "license": "GPL-3.0-only",
-  "dependencies": {
-    "adm-zip": "^0.6.1",
-    "axios": "^1.21.0",
-    "express": "^5.3.0",
-    "openhongguo": "^0.4.1",
-    "tough-cookie": "^6.1.0",
-    "vue": "^3.5.44"
-  },
+  "version": "2.0.0",
+  "description": "红果短剧播放",
+  "main": "main.js",
+  "license": "GPL-3.0",
   "scripts": {
-    "start": "node src/server/index.js",
-    "app": "electron .",
-    "test": "npm run test:unit && npm run test:e2e",
-    "build:mac": "electron-builder --mac --arm64 --x64 --publish never",
-    "build:mac:arm64": "electron-builder --mac --arm64 --publish never",
-    "build:mac:x64": "electron-builder --mac --x64 --publish never",
-    "build:mac:dir": "electron-builder --mac --dir --publish never",
-    "build:win": "electron-builder --win --x64 --publish never",
-    "build:all": "electron-builder --mac --arm64 --x64 --win --x64 --publish never",
-    "test:unit": "node test/run-unit.js",
-    "test:e2e": "node test/verify-e2e.js",
-    "test:arm64": "node test/verify-mac-arm64-ep5plus.js"
+    "start": "electron .",
+    "dev": "node scripts/dev.js",
+    "dev:react": "vite",
+    "build:react": "vite build",
+    "build": "npm run build:react && electron-builder --win --x64 --publish never",
+    "build:zip": "npm run build:react && electron-builder --win --x64 --publish never --dir && node scripts/make-zip.js",
+    "build:dir": "npm run build:react && electron-builder --win --x64 --publish never --dir",
+    "build:portable": "npm run build:react && electron-builder --win portable --x64 --publish never",
+    "build:installer": "npm run build:react && electron-builder --win nsis --x64 --publish never",
+    "pack": "electron-builder --dir",
+    "zip": "node scripts/make-zip.js",
+    "setup:ffmpeg:mac": "node scripts/setup-ffmpeg-mac.js",
+    "build:mac": "node scripts/setup-ffmpeg-mac.js arm64 x64 && npm run build:react && electron-builder --mac dmg zip --arm64 --x64 --publish never",
+    "build:mac:dir": "node scripts/setup-ffmpeg-mac.js arm64 x64 && npm run build:react && electron-builder --mac --arm64 --x64 --dir --publish never",
+    "test": "node scripts/test.cjs",
+    "lint": "node scripts/check-code-hygiene.cjs",
+    "test:source-pack": "node scripts/source-pack-check.cjs",
+    "setup:software": "node scripts/setup-software-player.cjs",
+    "setup:sdk:win": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-sdk-playback-win.ps1",
+    "predev": "npm run setup:software",
+    "prebuild:react": "npm run setup:software",
+    "build:linux": "npm run build:react && node scripts/check-linux-media.cjs && electron-builder --linux AppImage --x64 --publish never"
+  },
+  "dependencies": {
+    "axios": "1.20.0",
+    "electron-updater": "6.8.9",
+    "openhongguo": "0.4.1"
   },
   "devDependencies": {
-    "electron": "^45.1.0",
-    "electron-builder": "^26.18.0"
+    "@libmedia/avplayer": "1.3.1",
+    "@vitejs/plugin-react": "^4.3.4",
+    "anime4k-webgpu": "1.0.0",
+    "concurrently": "^8.2.2",
+    "electron": "44.11.5",
+    "electron-builder": "26.15.3",
+    "esbuild": "0.21.5",
+    "js-yaml": "4.3.2",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "semver": "7.7.4",
+    "vite": "^5.4.11",
+    "wait-on": "^7.2.0"
+  },
+  "overrides": {
+    "shell-quote": "1.12.0",
+    "joi": "17.13.9",
+    "source-map-js": "1.2.2"
   },
   "build": {
     "appId": "com.zfdang.hongguo.openplayer",
     "productName": "红果开源播放器",
-    "copyright": "Copyright © 2026",
-    "publish": null,
-    "electronDownload": {
-      "mirror": "https://npmmirror.com/mirrors/electron/"
-    },
+    "afterPack": "scripts/after-pack-mac-l10n.cjs",
     "directories": {
-      "output": "dist-electron"
+      "output": "dist"
     },
-    "artifactName": "${name}-${version}-${os}-${arch}.${ext}",
-    "mac": {
-      "extraResources": [
+    "files": [
+      "main.js",
+      "preload.js",
+      "dist-react/**/*",
+      "build/icon.png",
+      "build/sdk-playback/README.txt",
+      "source-packs/**/*",
+      "src/native/**/*",
+      "!src/native/**/*.test.cjs",
+      "!src/native/fixtures/**",
+      "!src/native/*fixture*.cjs",
+      "src/store.js"
+    ],
+    "asar": true,
+    "asarUnpack": [
+      "build/icon.png",
+      "build/sdk-playback/**/*"
+    ],
+    "artifactName": "红果开源播放器-${version}-${os}-${arch}.${ext}",
+    "win": {
+      "files": [
+        "build/sdk-playback/win32-${arch}/hongguo-sdk-playback.exe"
+      ],
+      "target": [
         {
-          "from": "build/bytevc2/${arch}",
-          "to": "bytevc2"
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
         }
       ],
-      "category": "public.app-category.video",
-      "icon": "build/icon.icns",
-      "artifactName": "${name}-${version}-mac-${arch}.${ext}",
-      "identity": null,
+      "icon": "build/icon.ico",
+      "requestedExecutionLevel": "asInvoker",
+      "extraResources": [
+        {
+          "from": "build/ffmpeg",
+          "to": "bin",
+          "filter": [
+            "ffmpeg.exe",
+            "ffprobe.exe",
+            "librempeg.exe",
+            "LIBREMPEG-*",
+            "WINDOWS-*.txt",
+            "COPYING.*",
+            "LICENSE.md",
+            "NV-*"
+          ]
+        }
+      ],
+      "extraFiles": [
+        {
+          "from": "LICENSE",
+          "to": "LICENSE.txt"
+        },
+        {
+          "from": "NOTICE",
+          "to": "NOTICE.txt"
+        },
+        {
+          "from": "THIRD-PARTY-NOTICES.md",
+          "to": "THIRD-PARTY-NOTICES.md"
+        }
+      ]
+    },
+    "portable": {
+      "artifactName": "红果开源播放器-${version}-便携版.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "红果开源播放器",
+      "artifactName": "红果开源播放器-${version}-win-x64-setup.${ext}"
+    },
+    "mac": {
+      "files": [
+        "build/sdk-playback/darwin-${arch}/hongguo-sdk-playback"
+      ],
       "target": [
         {
           "target": "dmg",
@@ -74,78 +155,119 @@
           ]
         }
       ],
+      "category": "public.app-category.video",
+      "icon": "build/icon.png",
+      "identity": "-",
       "hardenedRuntime": false,
-      "gatekeeperAssess": false
-    },
-    "dmg": {
-      "title": "安装 红果开源播放器",
-      "contents": [
-        {
-          "x": 130,
-          "y": 220
-        },
-        {
-          "x": 410,
-          "y": 220,
-          "type": "link",
-          "path": "/Applications"
-        }
-      ],
-      "window": {
-        "width": 540,
-        "height": 380
-      }
-    },
-    "win": {
+      "gatekeeperAssess": false,
+      "notarize": false,
+      "minimumSystemVersion": "13.0",
       "extraResources": [
         {
-          "from": "build/bytevc2/${arch}",
-          "to": "bytevc2"
+          "from": "build/ffmpeg/darwin-${arch}",
+          "to": "bin",
+          "filter": [
+            "ffmpeg",
+            "ffprobe",
+            "librempeg"
+          ]
+        },
+        {
+          "from": "build/ffmpeg",
+          "to": "bin",
+          "filter": [
+            "COPYING.*",
+            "LICENSE.md",
+            "MACOS-*.txt",
+            "LIBREMPEG-*"
+          ]
+        },
+        {
+          "from": "LICENSE",
+          "to": "LICENSE.txt"
+        },
+        {
+          "from": "NOTICE",
+          "to": "NOTICE.txt"
+        },
+        {
+          "from": "THIRD-PARTY-NOTICES.md",
+          "to": "THIRD-PARTY-NOTICES.md"
+        },
+        {
+          "from": "build/app-update.yml",
+          "to": "app-update.yml"
         }
       ],
+      "binaries": [
+        "Contents/Resources/bin/ffmpeg",
+        "Contents/Resources/bin/ffprobe",
+        "Contents/Resources/bin/librempeg"
+      ]
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "Ruizoy",
+      "repo": "hongguo-open-player"
+    },
+    "linux": {
       "target": [
         {
-          "target": "nsis",
-          "arch": [
-            "x64"
-          ]
-        },
-        {
-          "target": "portable",
-          "arch": [
-            "x64"
-          ]
-        },
-        {
-          "target": "zip",
+          "target": "AppImage",
           "arch": [
             "x64"
           ]
         }
       ],
-      "icon": "build/icon.ico",
-      "artifactName": "${name}-${version}-win-${arch}.${ext}"
+      "category": "AudioVideo",
+      "icon": "build/icon.png",
+      "executableName": "hongguo-open-player",
+      "extraResources": [
+        {
+          "from": "build/ffmpeg/linux-${arch}",
+          "to": "bin",
+          "filter": [
+            "ffmpeg",
+            "ffprobe",
+            "librempeg",
+            "COPYING.*",
+            "LICENSE.md",
+            "*-LICENSE.txt",
+            "LIBREMPEG-*",
+            "LINUX-*"
+          ]
+        },
+        {
+          "from": "LICENSE",
+          "to": "LICENSE.txt"
+        },
+        {
+          "from": "NOTICE",
+          "to": "NOTICE.txt"
+        },
+        {
+          "from": "THIRD-PARTY-NOTICES.md",
+          "to": "THIRD-PARTY-NOTICES.md"
+        }
+      ],
+      "syncDesktopName": true,
+      "artifactName": "红果开源播放器-${version}-linux-x64.${ext}",
+      "extraFiles": [
+        {
+          "from": "build/linux-AppRun.sh",
+          "to": "AppRun"
+        }
+      ]
     },
-    "nsis": {
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true,
-      "createDesktopShortcut": true,
-      "createStartMenuShortcut": true,
-      "shortcutName": "红果开源播放器",
-      "artifactName": "${name}-${version}-win-${arch}-setup.${ext}"
+    "appImage": {
+      "executableArgs": []
     },
-    "portable": {
-      "artifactName": "${name}-${version}-win-${arch}-portable.${ext}"
-    },
-    "files": [
-      "src/**/*",
-      "package.json",
-      "build/icon.ico",
-      "build/icon.png",
-      "build/sdk-playback/**/*"
-    ],
-    "asarUnpack": [
-      "build/sdk-playback/**/*"
-    ]
-  }
+    "buildVersion": "2.0.0"
+  },
+  "engines": {
+    "node": ">=22.12"
+  },
+  "desktopName": "hongguo-open-player.desktop",
+  "homepage": "https://github.com/Ruizoy/hongguo-open-player",
+  "bugs": "https://github.com/Ruizoy/hongguo-open-player/issues"
 }

@@ -1,56 +1,152 @@
-# 红果开源播放器（混合版）
+> **红果开源播放器 2.0（换底座）**：本仓库基于
+> [jackotom/hongguo-drama](https://github.com/jackotom/hongguo-drama) v9.9.5
+> （GPL-3.0）换底座改造，品牌与更新源指向 Ruizoy/hongguo-open-player，
+> 旧版 1.x 数据首次启动自动迁移。细节见 [REBASE.md](REBASE.md)。
+> 以下为上游 README 原文。
 
-Windows 桌面红果短剧播放器：解压 zip 后双击 `红果开源播放器.exe` 即可使用，无需安装。
+<p align="center">
+  <img src="build/icon.png" alt="Hongguo Drama Desktop Icon" width="112" height="112">
+</p>
 
-## 这是 fork，改了什么
+<h1 align="center">Hongguo Drama · Desktop</h1>
 
-本仓库的界面与主体代码 fork 自开源项目 hongguo-open-player：
+<p align="center"><strong>Discover, stream, track, download, and merge short dramas in one desktop app.</strong></p>
 
-- 上游源头：[zfdang/hongguo-open-player](https://github.com/zfdang/hongguo-open-player)
-- 直接基线：[chenweiliang0610/hongguo-open-player](https://github.com/chenweiliang0610/hongguo-open-player)（基线提交 `258115c`，含其 v5 签名修复 PR）
+<p align="center">
+  Unified browsing across Hongguo, Xifan, and Hema on macOS, Windows, and Linux.<br>
+  Watch history, favorites, and download records are stored locally.
+</p>
 
-自 1.0 起，本 fork 的播放路线改为**混合架构**，与上游原版的纯 JS 签名路线不同：
+<p align="center">
+  <a href="https://github.com/jackotom/hongguo-drama/releases/latest"><img alt="Latest Release" src="https://img.shields.io/github/v/release/jackotom/hongguo-drama?style=flat-square"></a>
+  <img alt="macOS 13+" src="https://img.shields.io/badge/macOS-13%2B-555555?style=flat-square">
+  <img alt="macOS arm64 / x64 · Windows x64 · Linux x64" src="https://img.shields.io/badge/platforms-Mac_arm64_%2F_x64_%C2%B7_Windows_x64_%C2%B7_Linux_x64-55746b?style=flat-square">
+  <img alt="Local Storage" src="https://img.shields.io/badge/data-local_only-2f6f62?style=flat-square">
+  <a href="LICENSE"><img alt="GPL-3.0 License" src="https://img.shields.io/badge/license-GPL--3.0-555555?style=flat-square"></a>
+</p>
 
-1. **播放内核换成 jackotom 的原生 SDK 助手**：播放取源由 [jackotom/hongguo-drama](https://github.com/jackotom/hongguo-drama) 的编译型助手 `hongguo-sdk-playback.exe`（PyInstaller 打包的官方 SDK 解析器）完成，本仓库的 `src/server/native/jk/` 是从其 v8.3 vendored 的对接层（GPL-3.0）。助手二进制不进本仓库，构建时从 jackotom 的发行包放入 `build/sdk-playback/win32-x64/`（见下文构建说明）。助手使用自己持久化的匿名设备（存放在应用数据目录 `sdk-playback/`），注册一次后不轮换。
-2. **常驻解析会话（1.0.1）**：助手以 `--serve` 模式常驻、随应用生命周期存活，切集不再每次冷启动进程，切集耗时从约 10 秒降到 1–3 秒；会话失效时自动重启并重试一次。
-3. **分集列表改走 openhongguo（1.0.2）**：官网分集页 `vid_list` 缩水为 3 集预览且 ID 改为混淆令牌（jackotom 上游 issue #217）后，分集首选 openhongguo 社区 SDK（npm 包 `openhongguo` 0.4.1）的 `getSeriesBatch` 拉完整数字分集，官网页面与旧 preload 接口降为兜底——链路顺序与 jackotom v8.5 的修复一致。
-4. 保留上游的界面与功能，包括 Anime4K 2x 超分与画中画（控制栏按钮可点）、多清晰度自动降档（优先 1080p）等；去掉下载功能，专注播放。
+<p align="center">
+  <strong>English</strong> · <a href="README_ZH.md">简体中文</a>
+</p>
 
-## 版本
+<p align="center">
+  <a href="#download--install"><strong>Download</strong></a> ·
+  <a href="#core-features">Core Features</a> ·
+  <a href="#quick-start">Quick Start</a> ·
+  <a href="#keyboard-shortcuts">Shortcuts</a> ·
+  <a href="#preview">Preview</a> ·
+  <a href="#faq">FAQ</a> ·
+  <a href="https://github.com/jackotom/hongguo-drama/issues">Issues</a>
+</p>
 
-| 版本 | 日期 | 内容 |
-| --- | --- | --- |
-| 1.2.7 | 2026-12-18 | 移植 jackotom 9.0–9.9.5 精选功能：顶栏导航入口可逐项显示/隐藏、检查更新红点与进度、转码缓存落盘复用、历史/收藏恢复分集补拉、弹幕官方表情、播放页关灯（L 键）、播放诊断弹窗（敏感信息打码）、窗口置顶与 400×600 小窗、剧场横/竖布局、多节点竞速取源（实验，默认关闭）。修复分集加载失败：补移植 App 详情分集路（签名请求 + 空响应/110001 设备轮换），三路受限时仍可拉分集；顺带修 openhongguo 冷却闸门与设备重置覆盖分集身份。播放引擎 exe 未换 |
-| 1.2.6 | 2026-12-10 | 修 1.2.5 残留三处：①“系列全季”弹窗只列 2 季——补全接口改成每次都调取并集（1.2.5 只在拼接 ≤1 季时才补，当前季 + 第 1 季 = 2 季刚好越过阈值）；②第 5 季搜不出来——官网搜索偶发 502 时外层再重试 1 次（退避 500ms），第 5 季只在官网源里，重试命中就不再丢；③搜索卡片与各季没封面——封面统一走 HEIC 转 JPEG（与目录/详情同口径），个别季仍无封面时用同系列已有封面兜底 |
-| 1.2.5 | 2026-12-10 | 搜索加模糊匹配：打错一字/少一字也能搜到（精确命中仍排前面，模糊命中排后面；不相干的词仍返回空，不硬塞热门剧）；多季系列补全：搜《末世降临我以长刀斩神魔》这类多季剧时，官网搜索失败回退到 App 搜索只剩 1 季的问题修掉——“系列全季”弹窗改走官网搜索 + App“系列剧”单元双源合并，5 季全列出 |
-| 1.2.4 | 2026-12-10 | 修推荐流视频盖住顶栏菜单：推荐流层叠从 200 降到 90（与剧场视图同口径），顶栏汉堡下拉菜单与搜索历史不再被视频盖住，漫剧/真人两个流都验过；修随机推送：追一半的剧不再硬置顶（旧口径 +10000 稳定置顶导致同一部天天排第一），改走加权随机里的 +5 加分，仍倾向靠前但首部每天会变（真 Electron 下 12 次打开出现 9 个不同首部） |
-| 1.2.3 | 2026-12-10 | 后台预转码移植（上游 jackotom v9.0）：看当前集时后台把后续 2 集提前解密/转码好，切集直接命中缓存秒开，不再每集等“正在解密”；切集时复用进行中的转码（不中止、不重起），前台转码请求优先插队；转码走单槽优先级队列，同一时间只跑一个 FFmpeg。开关 background_compat_transcode 默认开。播放引擎 exe 与 1.2.2 相同（已验与上游 v9.0 的助手逐字一致，本版未换 exe） |
-| 1.2.2 | 2026-12-07 | 修复推荐流幽灵声音：离开推荐流逐个元素停播并摘除播放地址，用户手动暂停后任何自动路径不再自动播起 |
-| 1.2.1 | 2026-12-06 | 推荐流每次打开随机换一批：启动时按本地口味加权洗牌（追到一半的仍置顶续播、顺序不变；看完的仍剔除；口味高的仍倾向靠前，但每次打开顺序不同），同一次打开内切频道/续页不重洗；推荐里看够两集才进历史——划过、只看一集的不记历史不存进度（本就有记录的剧与剧场观看不受影响） |
-| 1.2.0 | 2026-12-06 | 推荐流上线：打开软件直达「漫剧推荐」，顶栏新增漫剧推荐 / 真人剧推荐双频道（漫剧 = 精品漫剧 + AI 短剧交替合并，真人剧 = 真人短剧），按本地口味排序（追到一半的置顶续播、看完的剔除、常看题材靠前）；滚轮 / ↑↓ 位移动画切换，本集完自动连播、一部完自动滑下一部；横屏剧 cover 铺满全屏、竖屏剧居中原比例、两侧纯色深底；偶发加载失败先静默重试两次；暂停只闪一个图标；「剧星榜」下线 |
-| 1.1.9 | 2026-12-06 | 播放秒开移植：HEVC 改为默认硬件解码直出（主进程补齐 jackotom 的 Chromium 开关组：ignore-gpu-blocklist、关 UseChromeOSDirectVideoDecoder），客户端预检探测降为仅参考、不再全局强制转码，解码失败按集兜底走兼容片源；观看页更新横幅置顶可点；更新成功后自动重新打开（app.relaunch）；启动发现新版本直接弹窗。播放引擎 exe 与 1.1.8 相同（jackotom v8.6 的助手与本版所用逐字一致，本版未换 exe） |
-| 1.1.8 | 2026-11-30 | 转码画质提升：ByteVC2/HEVC 片源转码由 ultrafast/CRF 25 改为 veryfast/CRF 21（加 10M 码率上限、输出上限放宽至 256 MB），需转码的集数画面更清晰；在线更新下载地址改走国内镜像 zrz.lxi.be |
-| 1.0.5 | 2026-11-27 | 检查更新多源化并加入右上角菜单；修复分类翻页偶发空白（游标过期自动重建）；热门搜索新增年代/废土/星际/极寒/乱世/洪荒；真人/漫剧/AI 分类新增「排行榜」浏览 |
-| 1.0.4 | 2026-11-27 | 「关于」弹窗新增手动「检查更新」按钮；含 1.0.3 的全部修复 |
-| 1.0.3 | 2026-11-27 | 修复画中画时主画面与小窗同时播放；新增在线更新检查（启动时查本仓库 `latest.json`） |
-| 1.0.2 | 2026-11-27 | 修复分集加载失败：分集改走 openhongguo `getSeriesBatch`（见上第 3 点） |
-| 1.0.1 | 2026-11-26 | 播放助手常驻会话，切集提速 |
-| 1.0 | 2026-11-25 | 混合架构首版：本 fork 界面 + jackotom SDK 助手播放内核 |
+## Core Features
 
-各版本 zip 下载地址见仓库根目录 `latest.json`（应用内在线更新检查也读这个文件）；后续版本同步发布到本仓库。
+| Capability | What You Get |
+|---|---|
+| **Unified Discovery** | Search Hongguo, Xifan, and Hema in one place; browse categories, charts, share-link parsing, and full episode lists. |
+| **Continuous Playback** | Shared progress across online and local playback with resume, auto-play next, 0.25x–4x speed, system Picture-in-Picture, and 2-episode prefetching. |
+| **Download & Merge** | Episode selection, quality selection, retry failed tasks, concurrent downloads, local library management, and full-series MP4 merging. |
+| **Flexible Windows** | Landscape/portrait layouts, always-on-top, stealth mini-window mode, and native Picture-in-Picture. |
+| **Multi-Language UI** | Automatically follows your system locale (Chinese for `zh*` locales, English for all other locales), with manual switching in Settings (Simplified Chinese, Traditional Chinese, English). |
 
-## 构建
+## Disclaimer
 
-```bash
-npm install
-# 把 jackotom hongguo-drama 发行包中的助手放到：
-#   build/sdk-playback/win32-x64/hongguo-sdk-playback.exe
-npm run build:win   # 产物在 dist-electron/
-npm run test:unit   # 单元测试
+This project is an unofficial desktop client independently maintained by an individual developer for learning, research, and personal technical exchange. It is not affiliated with, sponsored by, endorsed by, or officially authorized by Hongguo Drama or its operators. Third-party names and trademarks are referenced solely to describe compatibility.
+
+- **Third-Party APIs & Content**: Content is fetched from third-party interfaces controlled by their respective platforms. All copyrights to videos, images, and text belong to their respective owners. This project's open-source license applies only to its source code and grants no rights to third-party content, services, or accounts.
+- **Usage Boundaries**: Users must comply with applicable laws, platform terms of service, and rights holders' requirements. Do not use this app to bypass paywalls, access controls, or DRM, or for unauthorized redistribution or commercial use.
+- **Service & Account Risks**: Third-party endpoints may change, rate-limit, or stop working at any time. Availability and continuous maintenance are not guaranteed.
+- **Limitation of Liability**: Provided "as is" without warranty of any kind, to the extent permitted by applicable law.
+- **Rights Holder Feedback**: If you are a rights holder and believe this project infringes your rights, please open an [Issue](https://github.com/jackotom/hongguo-drama/issues) with details and proof of ownership. Do not post credentials or sensitive personal data publicly.
+
+## Download & Install
+
+**Current release: v9.8** (internal `9.8.0`, desktop build `9.8.1`).
+
+Highlights in v9.8:
+
+- **Official Hongguo danmaku emojis with Emoji fallback (PR #250 by [@whuib](https://github.com/whuib)):** timeline danmaku and episode comment danmaku now render the 53 official Hongguo CDN PNG emojis on demand (anonymous CORS, no referrer), falling back seamlessly to system Emoji before load or on failure with fixed width placeholders and accurate multi-emoji lane width calculation.
+- **Completed missing emoji fallback mappings & input hardening:** added missing tokens such as `[KISS]`, `[求爆更]`, `[求关注]`, and `[马上有福]` (`🐎` fallback as official web CDN has no PNG for it), and hardened `danmakuLine` against empty or non-string inputs.
+- Four-platform builds remain GitHub Actions-only (unsigned/unnotarized macOS arm64 & x64, Windows x64, Linux x64 AppImage); the Release does not actively include source archives.
+
+| Platform | v9.8 Assets | Notes |
+|---|---|---|
+| **Apple Silicon Mac** (M1–M4, macOS 13+) | [DMG](https://github.com/jackotom/hongguo-drama/releases/download/v9.8/Hongguo-9.8-mac-arm64.dmg) · [ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v9.8/hongguo-downloader-9.8-mac-arm64.zip) | Cloud build (unsigned/unnotarized); see First Launch below |
+| **Intel Mac** (x64, macOS 13+) | [DMG](https://github.com/jackotom/hongguo-drama/releases/download/v9.8/Hongguo-9.8-mac-x64.dmg) · [ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v9.8/hongguo-downloader-9.8-mac-x64.zip) | Cloud build (unsigned/unnotarized); see First Launch below |
+| **Windows x64** | [Installer](https://github.com/jackotom/hongguo-drama/releases/download/v9.8/hongguo-downloader-9.8-win-x64-setup.exe) · [Portable EXE](https://github.com/jackotom/hongguo-drama/releases/download/v9.8/hongguo-downloader-9.8-win-x64.exe) · [Portable ZIP](https://github.com/jackotom/hongguo-drama/releases/download/v9.8/hongguo-downloader-9.8-win-x64.zip) | Cloud build; unsigned EXE |
+| **Linux x64** | [AppImage](https://github.com/jackotom/hongguo-drama/releases/download/v9.8/hongguo-downloader-9.8-linux-x64.AppImage) | Cloud build; mark executable before running |
+
+[v9.8 Release Page](https://github.com/jackotom/hongguo-drama/releases/tag/v9.8) · [SHA256](https://github.com/jackotom/hongguo-drama/releases/download/v9.8/SHA256SUMS.txt).
+
+> **Android Phone APK / Android TV:** Please download from [N3urda/hongguoTV](https://github.com/N3urda/hongguoTV) (independently maintained).
+
+### First Launch Tips
+
+> [!WARNING]
+> **macOS (v9.8 is unsigned / unnotarized)**
+>
+> macOS may report that the app is "damaged" or from an "unidentified developer" on first launch:
+> 1. Open the `.dmg` and drag the app into **Applications**.
+> 2. Run in Terminal:
+>    ```sh
+>    xattr -cr /Applications/红果短剧.app
+>    ```
+> 3. Open the app from Applications. If prompted again, allow it in **System Settings → Privacy & Security**.
+
+| Platform | First Launch |
+|---|---|
+| **Windows** | If Microsoft Defender SmartScreen warns on the unsigned EXE, click **More info → Run anyway**. |
+| **Linux** | Make the AppImage executable and run it: `chmod +x hongguo-downloader-9.8-linux-x64.AppImage && ./hongguo-downloader-9.8-linux-x64.AppImage` |
+
+## Quick Start
+
+1. Open **Settings** and choose your download folder.
+2. Browse in **Discover**, or search by title, share link, or drama ID.
+3. Open a drama's details to stream immediately or queue episodes for download.
+4. Resume anytime from **My Library** or **Watch History**; manage retries and full-series MP4 merging in **Downloads**.
+
+## Keyboard Shortcuts
+
+| Key | Action |
+|---|---|
+| `Space` | Play / Pause |
+| `←` / `→` | Seek backward / forward 5 seconds |
+| `↑` / `↓` | Previous / Next episode |
+| `A` | Toggle auto-play next |
+| `S` / `D` | Decrease / Increase playback speed (default step 0.25x) |
+| `F` | Toggle fullscreen |
+| `Esc` | Exit portrait fill-window mode or close menus/dialogs |
+
+All shortcuts can be customized in **Settings → Playback Shortcuts**.
+
+## Preview
+
+![Hongguo Drama 9.9.1 discover view](docs/screenshots/macos-v9.9.1-discover.png)
+
+## FAQ
+
+- **Why are some episodes locked or unavailable?** Availability and resolution are determined by the upstream sources. The app does not bypass paywalls or unlock paid episodes.
+- **Where are settings, history, and downloads stored?**
+  - macOS: `~/Library/Application Support/hongguo-downloader/`
+  - Windows Installer: `%APPDATA%\hongguo-downloader\`
+  - Windows Portable: `data\` alongside the executable
+  - Linux: `~/.config/hongguo-downloader/`
+- **How do I switch interface language?** The app defaults to Chinese on Chinese system locales (`zh*`) and English on all other locales (reading `LC_ALL` / `LC_MESSAGES` / `LANG` on Linux). You can override this anytime in **Settings → Language**.
+- **How do I report a bug?** Open an [Issue](https://github.com/jackotom/hongguo-drama/issues) with your app version, OS/architecture, source, reproduction steps, and error message (strip any personal paths or proxy credentials).
+
+## Building from Source
+
+Built with **Electron + React + Node.js** (requires Node.js 22.12+).
+
+```sh
+git clone https://github.com/jackotom/hongguo-drama.git
+cd hongguo-drama
+npm ci
+npm run dev
 ```
 
-注意：`build/` 下的图标等二进制资源与助手二进制未包含在本次源码同步中（同步通道仅支持文本文件），`.github/workflows/` 也因应用权限限制未同步；需要时请从上游仓库与 jackotom 发行包补齐。`data/openhongguo/` 是本地生成的匿名设备身份，已在 `.gitignore` 中排除，禁止提交。
+For platform packaging, FFmpeg/x264 GPLv3 corresponding source packages, and release workflows, see [docs/RELEASING.md](docs/RELEASING.md) and the full Chinese documentation in [README_ZH.md](README_ZH.md).
 
-## 许可
+## License & Acknowledgments
 
-GPL-3.0（沿袭上游 hongguo-open-player 与 vendored 的 jackotom 代码）。
+Licensed under **[GPL-3.0](LICENSE)**. See [NOTICE](NOTICE), [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md), and [CONTRIBUTORS.md](CONTRIBUTORS.md) for upstream attributions and contributor credits.
