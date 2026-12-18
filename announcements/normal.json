@@ -1,6 +1,6 @@
 {
-  "id": "release-6.4-20261108-01",
-  "title": "红果短剧 6.4 更新说明",
-  "body": "6.4：新增简体中文／English与跟随系统设置，修复英文文案、Mac原生菜单和代理连通测试。实际发行状态见正式发行页。普通公告保持关闭。",
-  "active": false
+  "id": "release-2-0-20261218-01",
+  "title": "红果开源播放器 2.0 更新说明",
+  "body": "2.0 换底座大版本：横排顶栏导航、沉浸式刷剧首页、无边框窗口，去掉下载入口，专注播放。老用户观影历史、收藏和偏好会自动迁移。\n\n反馈问题：https://github.com/Ruizoy/hongguo-open-player/issues",
+  "active": true
 }
