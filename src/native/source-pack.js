@@ -6,11 +6,13 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { normalizePolicy, setPolicy } = require('./source-policy');
 
-const DEFAULT_URL = 'https://raw.githubusercontent.com/jackotom/hongguo-drama/main/source-packs/hongguo-playback.pack.json';
+const DEFAULT_URL = 'https://raw.githubusercontent.com/Ruizoy/hongguo-open-player/main/source-packs/hongguo-playback.pack.json';
 const MIRRORS = Object.freeze([
   DEFAULT_URL,
-  'https://cdn.jsdelivr.net/gh/jackotom/hongguo-drama@main/source-packs/hongguo-playback.pack.json',
-  'https://fastly.jsdelivr.net/gh/jackotom/hongguo-drama@main/source-packs/hongguo-playback.pack.json',
+  'https://cdn.jsdelivr.net/gh/Ruizoy/hongguo-open-player@main/source-packs/hongguo-playback.pack.json',
+  'https://fastly.jsdelivr.net/gh/Ruizoy/hongguo-open-player@main/source-packs/hongguo-playback.pack.json',
+  // 签名包由上游密钥签发，内容经签名校验；上游源仅作最后兜底。
+  'https://raw.githubusercontent.com/jackotom/hongguo-drama/main/source-packs/hongguo-playback.pack.json',
 ]);
 const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const MAX_PACK_BYTES = 256 * 1024;

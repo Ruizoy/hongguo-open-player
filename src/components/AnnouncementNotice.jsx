@@ -5,7 +5,6 @@ import { Check, Copy, ExternalLink, X } from './icons';
 import useDialogKeyboard from './useDialogKeyboard';
 import './AnnouncementNotice.css';
 
-const PURCHASE_URL = 'https://vipai.pro/';
 const FEEDBACK_URL = 'https://github.com/Ruizoy/hongguo-open-player/issues';
 const FEEDBACK_EMAIL = 'jaoktom@outlook.com';
 const COMMAND_LINE_RE = /^(?:xattr|chmod|sudo|spctl|codesign|brew|open)\s+\S+/;
@@ -208,9 +207,7 @@ export default function AnnouncementNotice() {
       </header>
       {notice.urgent && <p className="announcement-urgent">{t("紧急公告 · ")}{t(notice.manual ? '手动查看' : '本条仅提醒一次')}</p>}
       <div id="announcement-body" className="announcement-body">{notice.body.split(/\r?\n\r?\n/).map((paragraph, index) =>
-        <div className="announcement-paragraph" key={index}>{paragraph.includes('vipai.pro')
-          ? <a className="announcement-link announcement-purchase-link" href={PURCHASE_URL} title={t("在浏览器中打开 vipai.pro")} onClick={event => openLink(event, PURCHASE_URL)}>{t(paragraph)}</a>
-          : paragraph.split(/\r?\n/).map((line, part, lines) => {
+        <div className="announcement-paragraph" key={index}>{paragraph.split(/\r?\n/).map((line, part, lines) => {
             const key = `${index}-${part}`;
             if (line.includes(FEEDBACK_URL)) {
               return <React.Fragment key={key}><a className="announcement-link" href={FEEDBACK_URL} onClick={event => openLink(event, FEEDBACK_URL)}>{t(line)}</a>{part < lines.length - 1 ? '\n' : ''}</React.Fragment>;

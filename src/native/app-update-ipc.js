@@ -1,164 +1,152 @@
 /**
- * IPC handlers for in-app update checking, downloading, cancellation, and installation.
+ * IPC handlers for in-app update checking, downloading and installation.
+ *
+ * 更新机制（2.0.1 起，Rui 定）：不用 GitHub Release / electron-updater，
+ * 沿用旧版 latest.json 双源机制——检查 latest.json 多源回退（GitHub API
+ * → jsDelivr 镜像 → raw），下载全量 zip 双源依次尝试（Google Drive →
+ * rui.lxi.be 镜像），大小 + SHA-256 校验，覆盖安装后自动重启。
+ * 实现见 ./latest-json-update.js（移植自旧版 updateService）。
  */
+const { createUpdateService } = require('./latest-json-update');
+
 function registerAppUpdateIpc({
   ipcMain,
   app,
   shell,
-  axios,
   availableRelease,
   APP_VERSION,
   IS_PREVIEW,
-  portableConfig,
-  getPortableConfig = () => portableConfig,
   proc = process,
   getMainWindow,
   getCurrentSettings,
   getProxyStartupFallback,
-  matchesProxyAuth,
-  proxyManager,
-  resolveProxyConfig,
-  applyProxyToSession,
   sendToRenderer,
-  getAppUpdateInstallerRef,
-  setAppUpdateInstallerRef,
-  getAppUpdaterRef,
-  setAppUpdaterRef,
-  loadAutoUpdater,
   getLatestAppRelease,
   setLatestAppRelease,
-  getUpdateDownloadGeneration,
-  bumpUpdateDownloadGeneration,
   getInstallBlocker,
 }) {
   let updateRequest = null;
+  let latestData = null;
+
+  const service = createUpdateService({
+    currentVersion: APP_VERSION,
+    execPath: proc.execPath,
+    platform: proc.platform,
+    onState: () => sendToRenderer('app-update-state', appUpdateState()),
+  });
+  try { service.cleanupOldFiles(); } catch (_) { /* best-effort */ }
 
   function appUpdateSupport() {
     let reason = '';
-    const currentPortable = getPortableConfig();
     if (IS_PREVIEW || !app.isPackaged) {
-      reason = '开发或预览版本不支持应用内安装，请使用正式安装版。';
-    } else if (proc.platform === 'win32' && (currentPortable.mode === 'portable' || currentPortable.portableDir
-      || proc.env.PORTABLE_EXECUTABLE_FILE || proc.env.PORTABLE_EXECUTABLE_DIR)) {
-      reason = '便携版需手动更新。请先退出旧程序，再运行发布页中的 setup 安装包，并从安装后生成的快捷方式启动；安装版支持后续应用内更新。若仍用便携版，请完整解压新版并直接运行新版文件。';
-    } else if (!['darwin', 'win32'].includes(proc.platform)) {
-      reason = '当前系统请前往发布页手动更新。';
-    } else if (proc.platform === 'darwin' && (proc.execPath.startsWith('/Volumes/') || proc.execPath.includes('/AppTranslocation/'))) {
-      reason = '请先将应用放入“应用程序”文件夹后重新打开，再使用应用内更新。';
+      reason = '开发或预览版本不支持应用内安装，请使用正式版。';
+    } else if (proc.platform !== 'win32') {
+      reason = '当前系统请手动下载新版覆盖安装。';
+    } else if (!service.supportsAutoInstall()) {
+      reason = '当前安装目录不支持自动更新，请手动下载新版覆盖安装。';
     }
     return { supported: !reason, reason };
   }
 
   function appUpdateState() {
-    return getAppUpdateInstallerRef()?.getState() || { ...appUpdateSupport(), status: 'idle', version: null, percent: 0, error: '' };
-  }
-
-  function getAppUpdateInstaller() {
-    let installer = getAppUpdateInstallerRef();
-    if (!installer) {
-      const updater = loadAutoUpdater();
-      setAppUpdaterRef(updater);
-      updater.on('login', (authInfo, callback) => {
-        if (matchesProxyAuth(authInfo)) callback(proxyManager.activeAuth.username, proxyManager.activeAuth.password);
-        else callback();
-      });
-      const macSelfReplace = proc.platform === 'darwin'
-        ? require('./mac-unsigned-updater').createMacUnsignedUpdater({
-          execPath: proc.execPath,
-          pid: proc.pid,
-          platform: proc.platform,
-          arch: proc.arch,
-          quitApp: () => app.quit(),
-        })
-        : null;
-      installer = require('./app-update-installer').createUpdateInstaller({
-        updater,
-        currentVersion: APP_VERSION,
-        isEnabled: () => !IS_PREVIEW && getCurrentSettings().app_updates_enabled !== false,
-        installBlocker: getInstallBlocker,
-        emit: state => sendToRenderer('app-update-state', state),
-        macSelfReplace,
-      });
-      setAppUpdateInstallerRef(installer);
-    }
-    return installer;
+    const support = appUpdateSupport();
+    const s = service.getState();
+    const status = {
+      idle: 'idle', downloading: 'downloading', verifying: 'downloading',
+      ready: 'downloaded', applying: 'installing', done: 'installing',
+      manual: 'idle', error: 'error',
+    }[s.phase] || 'idle';
+    return {
+      ...support,
+      status,
+      version: s.version || null,
+      percent: s.progress || 0,
+      error: s.error || '',
+      downloaded: s.phase === 'ready',
+    };
   }
 
   ipcMain.handle('get-app-update-state', () => appUpdateState());
+
   ipcMain.handle('download-app-update', async () => {
     const support = appUpdateSupport();
-    if (!support.supported) return { success: false, error: support.reason };
-    const release = getLatestAppRelease();
-    if (!release || getCurrentSettings().app_updates_enabled === false) {
-      return { success: false, error: '更新信息已失效，请重新检查更新。' };
+    if (!support.supported) return { success: false, error: support.reason, state: appUpdateState() };
+    if (!latestData || getCurrentSettings().app_updates_enabled === false) {
+      return { success: false, error: '更新信息已失效，请重新检查更新。', state: appUpdateState() };
     }
     try {
-      const request = getUpdateDownloadGeneration();
-      const installer = getAppUpdateInstaller();
-      const netSession = getAppUpdaterRef()?.netSession;
-      if (netSession && !['checking', 'downloading', 'downloaded', 'installing'].includes(installer.getState().status)) {
-        await applyProxyToSession(proxyManager.desired || resolveProxyConfig(getCurrentSettings()), [netSession]);
+      const state = await service.start(latestData);
+      sendToRenderer('app-update-state', appUpdateState());
+      if (state.phase === 'error') return { success: false, error: state.error || '更新下载失败，请重试。', state: appUpdateState() };
+      const deadline = Date.now() + 30 * 60 * 1000;
+      while (Date.now() < deadline) {
+        const cur = service.getState();
+        if (cur.phase === 'ready') return { success: true, state: appUpdateState() };
+        if (cur.phase === 'error') return { success: false, error: cur.error || '更新下载失败，请重试。', state: appUpdateState() };
+        if (cur.phase === 'idle') return { success: false, error: '更新已取消。', state: appUpdateState() };
+        await new Promise(r => setTimeout(r, 500));
       }
-      if (request !== getUpdateDownloadGeneration()) return { success: false, error: '更新已取消。', state: installer.getState() };
-      return await installer.download(release.version);
-    } catch (_) {
-      return { success: false, error: '无法准备应用内更新，请重试或前往发布页下载安装。' };
+      return { success: false, error: '更新下载超时，请重试。', state: appUpdateState() };
+    } catch (error) {
+      return { success: false, error: error.message || '无法准备应用内更新，请重试。', state: appUpdateState() };
     }
   });
-  ipcMain.handle('cancel-app-update', () => {
-    const installer = getAppUpdateInstallerRef();
-    if (installer?.getState().status === 'installing') {
-      return { success: false, error: '正在安装更新，无法取消。', state: appUpdateState() };
+
+  ipcMain.handle('cancel-app-update', () => ({ success: true, state: appUpdateState() }));
+
+  ipcMain.handle('install-app-update', async () => {
+    const blocker = typeof getInstallBlocker === 'function' ? getInstallBlocker() : '';
+    if (blocker) return { success: false, error: blocker, state: appUpdateState() };
+    try {
+      const state = await service.apply();
+      sendToRenderer('app-update-state', appUpdateState());
+      if (state.phase === 'error') return { success: false, error: state.error || '安装更新失败。', state: appUpdateState() };
+      return { success: true, state: appUpdateState() };
+    } catch (error) {
+      return { success: false, error: error.message || '请先完成更新下载。', state: appUpdateState() };
     }
-    bumpUpdateDownloadGeneration();
-    if (!installer) return { success: true, state: appUpdateState() };
-    return installer.cancel();
   });
-  ipcMain.handle('install-app-update', () => {
-    const installer = getAppUpdateInstallerRef();
-    if (!installer) return { success: false, error: '请先完成更新下载。' };
-    return installer.install();
-  });
+
   ipcMain.handle('check-app-update', async event => {
     const mainWindow = getMainWindow();
     if (getProxyStartupFallback()) return { enabled: false, release: null, error: '请先修复或明确关闭代理。' };
     if (IS_PREVIEW || !mainWindow || event.sender !== mainWindow.webContents) return { enabled: false, release: null };
     if (getCurrentSettings().app_updates_enabled === false) {
-      setLatestAppRelease(null);
+      setLatestAppRelease(null); latestData = null;
       return { enabled: false, release: null };
     }
     if (!updateRequest) {
-      updateRequest = axios.get('https://api.github.com/repos/Ruizoy/hongguo-open-player/releases/latest', {
-        timeout: 10000, maxRedirects: 0, maxContentLength: 1024 * 1024,
-        headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Hongguo-Open-Player-Update-Check' },
-      }).catch(() => axios.get('https://github.com/Ruizoy/hongguo-open-player/releases/latest', {
-        // GitHub's public release endpoint does not consume the anonymous API quota.
-        timeout: 10000, maxRedirects: 0, maxContentLength: 1024 * 1024,
-        headers: { Accept: 'application/json', 'User-Agent': 'Hongguo-Open-Player-Update-Check' },
-        validateStatus: status => status === 200 || status === 302,
-      }).then(response => {
-        if (response.status !== 302) return response;
-        const tag = /^https:\/\/github\.com\/Ruizoy\/hongguo-open-player\/releases\/tag\/(v?\d+\.\d+(?:\.\d+)?)$/.exec(response.headers.location || '');
-        if (!tag) throw new Error('Unexpected update redirect');
-        return { data: { tag_name: tag[1] } };
-      })).then(response => ({ release: availableRelease(response.data, APP_VERSION), error: '' }))
-        .catch(() => ({ release: null, error: '暂时无法检查更新，请检查网络后重试。' }))
+      updateRequest = service.fetchLatest()
+        .then(data => {
+          const release = data?.version
+            ? availableRelease({ tag_name: `v${data.version}`, zipDirect: data.zipDirect, mirrors: data.mirrors }, APP_VERSION)
+            : null;
+          return { release, data: release ? data : null, error: '' };
+        })
+        .catch(() => ({ release: null, data: null, error: '暂时无法检查更新，请检查网络后重试。' }))
         .finally(() => { updateRequest = null; });
     }
     const result = await updateRequest;
     const enabled = getCurrentSettings().app_updates_enabled !== false;
+    latestData = enabled ? result.data : null;
     const nextRelease = enabled ? result.release : null;
     setLatestAppRelease(nextRelease);
     return { enabled, release: nextRelease, error: enabled ? result.error : '' };
   });
+
   ipcMain.handle('open-app-update', async event => {
     const mainWindow = getMainWindow();
     if (IS_PREVIEW || !mainWindow || event.sender !== mainWindow.webContents || getCurrentSettings().app_updates_enabled === false) {
       return { success: false, error: '更新信息已失效，请稍后重试' };
     }
-    try { await shell.openExternal(getLatestAppRelease()?.url || 'https://github.com/Ruizoy/hongguo-open-player/releases/latest'); return { success: true }; }
+    const url = getLatestAppRelease()?.url
+      || (Array.isArray(latestData?.mirrors) && latestData.mirrors[0])
+      || latestData?.zipDirect
+      || 'https://rui.lxi.be/hongguo/2.0.1/hongguo-open-player-2.0.1-win-x64.zip';
+    try { await shell.openExternal(url); return { success: true }; }
     catch { return { success: false, error: '无法打开浏览器，请稍后重试' }; }
   });
+
   return { appUpdateSupport, appUpdateState };
 }
 

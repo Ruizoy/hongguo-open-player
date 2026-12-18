@@ -1,12 +1,26 @@
 {
-  "notes": "2.0 换底座大版本：基于 jackotom v9.9.5 播放内核，横排顶栏导航（沉浸刷剧第一位、打开即沉浸刷剧），无边框窗口，去掉下载入口。关灯、置顶小窗、主题切换、播放诊断、弹幕官方表情、多节点竞速、点赞数均为原生功能。旧版历史/收藏/偏好首次启动自动迁移。本次为全量包更新（约 203MB），装好后自动重新打开。",
+  "notes": "2.0.1 修复检查更新：不用 GitHub Release，恢复旧版 latest.json 双源更新机制（Drive + rui.lxi.be），后续更新只下约 9MB 小包替换 app.asar。2.0.0 用户请先手动下载 setup 安装包升级一次，之后即可应用内小包更新。公告源已切到自己的仓库，不再弹上游公告。",
   "released": "2026-12-18",
-  "sha256": "3f27f724340d8a8c8eddfd5eecfc4f1cb4e240ab88df5d7b498fda4e7dd0f081",
-  "size": 212764668,
-  "version": "2.0.0",
-  "zip": "https://drive.google.com/file/d/14ZZpymldg64y5vhF7c-L1ISvoL6xFtX7/view",
-  "zipDirect": "https://drive.usercontent.google.com/download?id=14ZZpymldg64y5vhF7c-L1ISvoL6xFtX7&export=download&confirm=t",
+  "sha256": "eac3e3c18eacadd0f8ca0f32c0c618fc93e22a326cf98f2cae4695d55545342f",
+  "size": 212313250,
+  "version": "2.0.1",
+  "zip": "https://drive.google.com/file/d/1SJc3XZCOilR6btA0jglOYNt-L-RwmkJm/view",
+  "zipDirect": "https://drive.usercontent.google.com/download?id=1SJc3XZCOilR6btA0jglOYNt-L-RwmkJm&export=download&confirm=t",
   "mirrors": [
-    "https://rui.lxi.be/hongguo/2.0.0/hongguo-open-player-2.0.0-win-x64.zip"
-  ]
+    "https://rui.lxi.be/hongguo/2.0.1/hongguo-open-player-2.0.1-win-x64.zip"
+  ],
+  "setup": "https://drive.google.com/file/d/1segITbnqKoXaP76dmSt5Dq7hLQyiXBfq/view",
+  "setupDirect": "https://drive.usercontent.google.com/download?id=1segITbnqKoXaP76dmSt5Dq7hLQyiXBfq&export=download&confirm=t",
+  "setupMirrors": [
+    "https://rui.lxi.be/hongguo/2.0.1/hongguo-open-player-setup-2.0.1.exe"
+  ],
+  "patch": {
+    "minVersion": "2.0.0",
+    "sha256": "2b2ceff183092b15b37d0639e6f7f00291be0b229d6caadb8b9811551f352ff5",
+    "size": 9201320,
+    "zipDirect": "https://drive.usercontent.google.com/download?id=1idQtGLDWgbRxiIpHezhljQPsGcC1yzju&export=download&confirm=t",
+    "mirrors": [
+      "https://rui.lxi.be/hongguo/2.0.1/hongguo-open-player-2.0.1-patch.zip"
+    ]
+  }
 }

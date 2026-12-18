@@ -1,4 +1,4 @@
-const RELEASES_URL = 'https://github.com/Ruizoy/hongguo-open-player/releases';
+const UPDATES_URL = 'https://rui.lxi.be/hongguo';
 
 function versionParts(value) {
   const match = /^v?(\d+)\.(\d+)(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?$/.exec(String(value || ''));
@@ -19,9 +19,15 @@ function availableRelease(data, currentVersion) {
   if (difference < 0 || next[difference] < current[difference]) return null;
   return {
     version: data.tag_name.replace(/^v/, '').replace(/^(\d+\.\d+)\.0$/, '$1'),
-    // Never open a remote-provided URL; only this project's release page.
-    url: `${RELEASES_URL}/tag/${encodeURIComponent(data.tag_name)}`,
+    // Never open a remote-provided URL; only this project's own update mirror.
+    url: (Array.isArray(data.mirrors) && data.mirrors[0]) || data.zipDirect || `${UPDATES_URL}/${encodeURIComponent(data.tag_name.replace(/^v/, ''))}/hongguo-open-player-${encodeURIComponent(data.tag_name.replace(/^v/, ''))}-win-x64.zip`,
   };
 }
 
-module.exports = { availableRelease };
+// electron-updater generic 源的 latest.yml：只取顶层 version 字段。
+function parseLatestYml(text) {
+  const match = /^version:\s*v?(\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.-]+)?)\s*$/m.exec(String(text || ''));
+  return match ? { tag_name: `v${match[1]}` } : null;
+}
+
+module.exports = { availableRelease, parseLatestYml, UPDATES_URL };
