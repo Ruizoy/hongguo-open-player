@@ -1,0 +1,95 @@
+/* [rebase-prototype] jackotom v9.9.5 底座 + Rui 顶栏 UI 原型
+   只改壳层视觉与导航，播放链路原样。配色取自 Rui 版 app.css。 */
+:root[data-theme="dark"] {
+  --bg: #0b0d11; --bg-canvas: #0b0d11; --bg-subtle: #14171f; --bg-inset: #1c202a;
+  --bg-elevated: #1c202a; --bg-sidebar: #14171f; --bg-hover: #262c3a; --bg-input: #14171f;
+  --card-bg: #1c202a; --border: #282e3d; --border-default: #282e3d; --border-muted: #20242f;
+  --border-strong: #39415a; --primary: #ff3355; --primary-hover: #ff4d6d;
+  --accent: #ff4d6d; --accent-hover: #ff6b85; --accent-text: #ff8fa3;
+  --accent-soft: rgba(255, 51, 85, .16); --accent-border: rgba(255, 51, 85, .45);
+  --text: #f3f4f6; --text-primary: #f3f4f6; --text-sub: #9ca3af; --text-secondary: #9ca3af;
+  --text-tertiary: #929aaa; --sidebar-bg: #14171f; --sidebar-hover: #262c3a; --sidebar-active: rgba(255,51,85,.16);
+  --radius: 10px; --radius-lg: 16px;
+}
+body { background: #0b0d11; }
+
+/* 顶栏布局：整体改纵向，顶栏横排 */
+.app-layout { flex-direction: column; }
+.rebase-topbar {
+  height: 60px; flex-shrink: 0; display: flex; align-items: center; gap: 14px;
+  padding: 0 20px; background: rgba(20, 23, 31, .92); backdrop-filter: blur(16px);
+  border-bottom: 1px solid #282e3d; -webkit-app-region: drag; user-select: none; z-index: 60;
+}
+.rebase-topbar button { -webkit-app-region: no-drag; }
+/* 品牌与导航文字按 jackotom 侧边栏风格：干净排版、线条图标、常规字重 */
+.rebase-brand { display: flex; align-items: center; gap: 10px; background: none; border: 0; padding: 4px 2px; flex-shrink: 0; text-align: left; }
+.rebase-logo {
+  width: 35px; height: 35px; border-radius: 11px; display: flex; align-items: center; justify-content: center;
+  background: #e5484d; color: #fff; flex-shrink: 0;
+}
+.rebase-logo svg { fill: currentColor; stroke-width: 1.2; margin-left: 2px; }
+.rebase-brand-copy { display: flex; flex-direction: column; }
+.rebase-brand-name { font-size: 16px; letter-spacing: -.035em; font-weight: 700; line-height: 1.35; color: #f3f4f6; white-space: nowrap; }
+.rebase-brand-sub { font-size: 10px; margin-top: 1px; color: #9ca3af; white-space: nowrap; }
+.rebase-nav { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.rebase-nav::-webkit-scrollbar { display: none; }
+.rebase-nav-item {
+  display: flex; align-items: center; gap: 7px;
+  border: 0; background: transparent; color: #9ca3af; font-size: 13px; font-weight: 400;
+  padding: 9px 11px; border-radius: 8px; white-space: nowrap; transition: background .15s, color .15s;
+}
+.rebase-nav-item svg { flex-shrink: 0; }
+.rebase-nav-item:hover { background: #262c3a; color: #f3f4f6; }
+/* 选中态参考 jackotom 侧边栏浅色高亮，深色下为淡红底 + 红字，不用红色药丸 */
+.rebase-nav-item.active { background: rgba(255, 51, 85, .14); color: #ff8fa3; font-weight: 600; }
+.rebase-top-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.rebase-search {
+  display: flex; align-items: center; gap: 7px; height: 36px; padding: 0 16px 0 13px;
+  border-radius: 999px; border: 1px solid #282e3d; background: #0b0d11; color: #929aaa; font-size: 13px;
+}
+.rebase-search:hover { border-color: #39415a; color: #f3f4f6; }
+.rebase-icon-btn {
+  width: 36px; height: 36px; border-radius: 50%; border: 1px solid transparent;
+  background: transparent; color: #c9cedb; display: flex; align-items: center; justify-content: center;
+}
+.rebase-icon-btn:hover { background: #262c3a; color: #fff; }
+.rebase-icon-btn.active { background: rgba(255, 51, 85, .14); color: #ff8fa3; }
+.rebase-update-icon { position: relative; display: inline-flex; }
+.rebase-update-dot { position: absolute; top: -2px; right: -2px; width: 7px; height: 7px; border-radius: 50%; background: #ff3355; box-shadow: 0 0 0 2px #14171f; }
+.rebase-update-ready { color: #ff8fa3; }
+
+/* 顶栏下不再需要第二条工具栏（播放页保留置顶/布局按钮） */
+.window-toolbar { display: none; }
+.player-focused .window-toolbar { display: flex; height: 44px; padding: 0 20px; background: #10131a; }
+.toolbar-location, .toolbar-caption { display: none; }
+.main-content { padding: 26px 32px 44px; }
+.main-content[data-page="immersive"] { padding: 0; }
+
+/* 卡片贴近 Rui 版：圆角 + hover 抬升 */
+.browse-card, .poster-card { border-radius: 14px; transition: transform .18s ease, box-shadow .18s ease; }
+.browse-card:hover, .poster-card:hover { transform: translateY(-4px); box-shadow: 0 14px 32px rgba(0,0,0,.5); }
+.browse-card img, .poster-card img { border-radius: 14px; }
+
+/* 去掉下载入口（代码保留，只隐藏 UI） */
+.browse-foot-right,                 /* Browse 详情抽屉「下载选中」 */
+.browse-range-row, .preset-row,     /* 选集范围/预设 */
+.batch-quality-control,             /* 搜索页下载清晰度 */
+.batch-export-controls, .batch-quality-hint,
+.player-management,                 /* 播放页下载管理区 */
+.player-download-jump { display: none !important; }
+.batch-action-row > button.btn-primary { display: none; } /* 搜索页「下载选中集数」 */
+.batch-action-row > button:last-child { display: none; }  /* 搜索页「查看下载管理」 */
+.app-layout, .main-wrapper, .main-content { background: #0b0d11; }
+.window-toolbar { display: none !important; }
+.player-focused .window-toolbar { display: flex !important; }
+.immersive-actions button[aria-label="下载"] { display: none !important; }
+
+/* 无边框窗口控制按钮（顶栏右侧，贴边全高） */
+.rebase-topbar { padding-right: 0; }
+.rebase-win-controls { display: flex; align-items: stretch; align-self: stretch; margin-left: 8px; }
+.rebase-win-btn {
+  width: 46px; border: 0; background: transparent; color: #c9cedb;
+  display: flex; align-items: center; justify-content: center; -webkit-app-region: no-drag;
+}
+.rebase-win-btn:hover { background: #262c3a; color: #fff; }
+.rebase-win-close:hover { background: #e81123; color: #fff; }
