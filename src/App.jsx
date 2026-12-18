@@ -62,7 +62,19 @@ export default function App({ platformPages = {} }) {
   const { stealthMode, toggleStealth, stealthError } = useStealthWindow();
   const [wakeRegionFocus, setWakeRegionFocus] = useState(0);
   const [wakeSettingsOpening, setWakeSettingsOpening] = useState(false);
-  useLayoutEffect(() => { initializeTheme(); if (!mobile) { try { setThemePreference('dark'); } catch {} } }, []);
+  // 2.0.2 起默认浅色（jackotom 浅色配色）：旧版每次启动强制深色，用户选择无法保留，
+  // 故一次性重置为浅色；之后顶栏切换的选择正常持久化，深色仍可切换。
+  useLayoutEffect(() => {
+    initializeTheme();
+    if (!mobile) {
+      try {
+        if (!window.localStorage.getItem('hongguo:theme-default-light-v202')) {
+          window.localStorage.setItem('hongguo:theme-default-light-v202', '1');
+          setThemePreference('light');
+        }
+      } catch {}
+    }
+  }, []);
   const [layout, setLayout] = useState('landscape');
   const [layoutBusy, setLayoutBusy] = useState(false);
   const [actionsHidden, setActionsHidden] = useState(false);

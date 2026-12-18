@@ -6945,7 +6945,7 @@ function createWindow() {
       frame: false,
     }),
     autoHideMenuBar: true,
-    backgroundColor: '#0b0d11',
+    backgroundColor: '#faf9f7',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       zoomMode: 'isolated',

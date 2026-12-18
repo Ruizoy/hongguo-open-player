@@ -1,5 +1,14 @@
-/* [rebase-prototype] jackotom v9.9.5 底座 + Rui 顶栏 UI 原型
-   只改壳层视觉与导航，播放链路原样。配色取自 Rui 版 app.css。 */
+/* [rebase-prototype] jackotom 底座 + Rui 顶栏 UI
+   只改壳层视觉与导航，播放链路原样。默认浅色：配色对齐 jackotom 浅色版
+   （index.css :root 变量：--bg #faf9f7 / --text #252523 / --primary #c8383d）；
+   深色保留 Rui 版深色配色，顶栏右上角可切换。 */
+:root {
+  --rebase-topbar: rgba(250, 249, 247, .94);
+  --rebase-text: #252523; --rebase-sub: #686661; --rebase-tertiary: #77736c;
+  --rebase-hover: #e7e4e0; --rebase-border: #e4e1dc; --rebase-border-strong: #c8c3bd;
+  --rebase-search-bg: #ffffff; --rebase-icon: #686661;
+  --rebase-active-bg: #fae9e7; --rebase-active-text: #a5292e;
+}
 :root[data-theme="dark"] {
   --bg: #0b0d11; --bg-canvas: #0b0d11; --bg-subtle: #14171f; --bg-inset: #1c202a;
   --bg-elevated: #1c202a; --bg-sidebar: #14171f; --bg-hover: #262c3a; --bg-input: #14171f;
@@ -10,15 +19,20 @@
   --text: #f3f4f6; --text-primary: #f3f4f6; --text-sub: #9ca3af; --text-secondary: #9ca3af;
   --text-tertiary: #929aaa; --sidebar-bg: #14171f; --sidebar-hover: #262c3a; --sidebar-active: rgba(255,51,85,.16);
   --radius: 10px; --radius-lg: 16px;
+  --rebase-topbar: rgba(20, 23, 31, .92);
+  --rebase-text: #f3f4f6; --rebase-sub: #9ca3af; --rebase-tertiary: #929aaa;
+  --rebase-hover: #262c3a; --rebase-border: #282e3d; --rebase-border-strong: #39415a;
+  --rebase-search-bg: #0b0d11; --rebase-icon: #c9cedb;
+  --rebase-active-bg: rgba(255, 51, 85, .14); --rebase-active-text: #ff8fa3;
 }
-body { background: #0b0d11; }
+body { background: var(--bg); }
 
 /* 顶栏布局：整体改纵向，顶栏横排 */
 .app-layout { flex-direction: column; }
 .rebase-topbar {
   height: 60px; flex-shrink: 0; display: flex; align-items: center; gap: 14px;
-  padding: 0 20px; background: rgba(20, 23, 31, .92); backdrop-filter: blur(16px);
-  border-bottom: 1px solid #282e3d; -webkit-app-region: drag; user-select: none; z-index: 60;
+  padding: 0 20px; background: var(--rebase-topbar); backdrop-filter: blur(16px);
+  border-bottom: 1px solid var(--rebase-border); -webkit-app-region: drag; user-select: none; z-index: 60;
 }
 .rebase-topbar button { -webkit-app-region: no-drag; }
 /* 品牌与导航文字按 jackotom 侧边栏风格：干净排版、线条图标、常规字重 */
@@ -29,38 +43,38 @@ body { background: #0b0d11; }
 }
 .rebase-logo svg { fill: currentColor; stroke-width: 1.2; margin-left: 2px; }
 .rebase-brand-copy { display: flex; flex-direction: column; }
-.rebase-brand-name { font-size: 16px; letter-spacing: -.035em; font-weight: 700; line-height: 1.35; color: #f3f4f6; white-space: nowrap; }
-.rebase-brand-sub { font-size: 10px; margin-top: 1px; color: #9ca3af; white-space: nowrap; }
+.rebase-brand-name { font-size: 16px; letter-spacing: -.035em; font-weight: 700; line-height: 1.35; color: var(--rebase-text); white-space: nowrap; }
+.rebase-brand-sub { font-size: 10px; margin-top: 1px; color: var(--rebase-sub); white-space: nowrap; }
 .rebase-nav { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .rebase-nav::-webkit-scrollbar { display: none; }
 .rebase-nav-item {
   display: flex; align-items: center; gap: 7px;
-  border: 0; background: transparent; color: #9ca3af; font-size: 13px; font-weight: 400;
+  border: 0; background: transparent; color: var(--rebase-sub); font-size: 13px; font-weight: 400;
   padding: 9px 11px; border-radius: 8px; white-space: nowrap; transition: background .15s, color .15s;
 }
 .rebase-nav-item svg { flex-shrink: 0; }
-.rebase-nav-item:hover { background: #262c3a; color: #f3f4f6; }
+.rebase-nav-item:hover { background: var(--rebase-hover); color: var(--rebase-text); }
 /* 选中态参考 jackotom 侧边栏浅色高亮，深色下为淡红底 + 红字，不用红色药丸 */
-.rebase-nav-item.active { background: rgba(255, 51, 85, .14); color: #ff8fa3; font-weight: 600; }
+.rebase-nav-item.active { background: var(--rebase-active-bg); color: var(--rebase-active-text); font-weight: 600; }
 .rebase-top-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 .rebase-search {
   display: flex; align-items: center; gap: 7px; height: 36px; padding: 0 16px 0 13px;
-  border-radius: 999px; border: 1px solid #282e3d; background: #0b0d11; color: #929aaa; font-size: 13px;
+  border-radius: 999px; border: 1px solid var(--rebase-border); background: var(--rebase-search-bg); color: var(--rebase-tertiary); font-size: 13px;
 }
-.rebase-search:hover { border-color: #39415a; color: #f3f4f6; }
+.rebase-search:hover { border-color: var(--rebase-border-strong); color: var(--rebase-text); }
 .rebase-icon-btn {
   width: 36px; height: 36px; border-radius: 50%; border: 1px solid transparent;
-  background: transparent; color: #c9cedb; display: flex; align-items: center; justify-content: center;
+  background: transparent; color: var(--rebase-icon); display: flex; align-items: center; justify-content: center;
 }
-.rebase-icon-btn:hover { background: #262c3a; color: #fff; }
-.rebase-icon-btn.active { background: rgba(255, 51, 85, .14); color: #ff8fa3; }
+.rebase-icon-btn:hover { background: var(--rebase-hover); color: var(--rebase-text); }
+.rebase-icon-btn.active { background: var(--rebase-active-bg); color: var(--rebase-active-text); }
 .rebase-update-icon { position: relative; display: inline-flex; }
-.rebase-update-dot { position: absolute; top: -2px; right: -2px; width: 7px; height: 7px; border-radius: 50%; background: #ff3355; box-shadow: 0 0 0 2px #14171f; }
-.rebase-update-ready { color: #ff8fa3; }
+.rebase-update-dot { position: absolute; top: -2px; right: -2px; width: 7px; height: 7px; border-radius: 50%; background: #ff3355; box-shadow: 0 0 0 2px var(--bg); }
+.rebase-update-ready { color: var(--rebase-active-text); }
 
 /* 顶栏下不再需要第二条工具栏（播放页保留置顶/布局按钮） */
 .window-toolbar { display: none; }
-.player-focused .window-toolbar { display: flex; height: 44px; padding: 0 20px; background: #10131a; }
+.player-focused .window-toolbar { display: flex; height: 44px; padding: 0 20px; background: var(--bg-subtle); }
 .toolbar-location, .toolbar-caption { display: none; }
 .main-content { padding: 26px 32px 44px; }
 .main-content[data-page="immersive"] { padding: 0; }
@@ -79,7 +93,7 @@ body { background: #0b0d11; }
 .player-download-jump { display: none !important; }
 .batch-action-row > button.btn-primary { display: none; } /* 搜索页「下载选中集数」 */
 .batch-action-row > button:last-child { display: none; }  /* 搜索页「查看下载管理」 */
-.app-layout, .main-wrapper, .main-content { background: #0b0d11; }
+.app-layout, .main-wrapper, .main-content { background: var(--bg); }
 .window-toolbar { display: none !important; }
 .player-focused .window-toolbar { display: flex !important; }
 .immersive-actions button[aria-label="下载"] { display: none !important; }
@@ -88,8 +102,8 @@ body { background: #0b0d11; }
 .rebase-topbar { padding-right: 0; }
 .rebase-win-controls { display: flex; align-items: stretch; align-self: stretch; margin-left: 8px; }
 .rebase-win-btn {
-  width: 46px; border: 0; background: transparent; color: #c9cedb;
+  width: 46px; border: 0; background: transparent; color: var(--rebase-icon);
   display: flex; align-items: center; justify-content: center; -webkit-app-region: no-drag;
 }
-.rebase-win-btn:hover { background: #262c3a; color: #fff; }
+.rebase-win-btn:hover { background: var(--rebase-hover); color: var(--rebase-text); }
 .rebase-win-close:hover { background: #e81123; color: #fff; }
