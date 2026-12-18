@@ -1,5 +1,0 @@
-# 红果开源播放器 2.0：应用内更新来源（electron-updater / GitHub Releases）。
-provider: github
-owner: Ruizoy
-repo: hongguo-open-player
-updaterCacheDirName: hongguo-open-player-updater
