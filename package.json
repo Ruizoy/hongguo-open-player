@@ -253,7 +253,7 @@
     "appImage": {
       "executableArgs": []
     },
-    "buildVersion": "2.0.0"
+    "buildVersion": "2.0.2"
   },
   "engines": {
     "node": ">=22.12"

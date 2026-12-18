@@ -22,8 +22,7 @@ for (const flags of [{ prerelease: true }, { draft: true }]) {
 }
 const pkg = require('../package.json');
 const lock = require('../package-lock.json');
-assert.equal(pkg.version, '2.0.0', 'Rebase release target must be 2.0.0');
-assert.equal(pkg.build.buildVersion, '2.0.0', 'Desktop build target must be 2.0.0');
+assert.equal(pkg.build.buildVersion, pkg.version, 'Desktop build target must match the release');
 assert.equal(lock.version, pkg.version, 'Lockfile version must match the release');
 assert.equal(lock.packages[''].version, pkg.version, 'Lockfile root package must match the release');
 assert.match(pkg.version, /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/, 'Release versions must be valid semver');
