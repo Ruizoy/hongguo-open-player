@@ -4,10 +4,10 @@
 
 5.9已正式发布；`announcements/normal.json`的标题和正文已同步正式修复摘要，仍保持 `active: false`，本轮未启用普通公告广播。已有用户的关闭偏好不变。
 
-公告文件托管于现有公共仓库 `jackotom/hongguo-drama` 的 `main` 分支。客户端只读下列固定 HTTPS 地址，无密钥、账号、设备标识或用户资料参数；不接受公告内指定新地址，不跟随重定向。
+公告文件托管于现有公共仓库 `Ruizoy/hongguo-open-player` 的 `main` 分支。客户端只读下列固定 HTTPS 地址，无密钥、账号、设备标识或用户资料参数；不接受公告内指定新地址，不跟随重定向。
 
-- 普通：`https://raw.githubusercontent.com/jackotom/hongguo-drama/main/announcements/normal.json`
-- 紧急：`https://raw.githubusercontent.com/jackotom/hongguo-drama/main/announcements/emergency.json`
+- 普通：`https://raw.githubusercontent.com/Ruizoy/hongguo-open-player/main/announcements/normal.json`
+- 紧急：`https://raw.githubusercontent.com/Ruizoy/hongguo-open-player/main/announcements/emergency.json`
 
 4.0 已正式发布并包含公告功能；3.9 客户端不含此功能，需升级到 4.0。之后维护远程 JSON 即可更新公告，无需每次重新安装。正式发行与验证见 [4.0 说明](release-4.0.md)，发布时间 2026-10-27 18:07（Asia/Shanghai）。
 
