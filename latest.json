@@ -1,26 +1,26 @@
 {
-  "notes": "2.0.1 修复检查更新：不用 GitHub Release，恢复旧版 latest.json 双源更新机制（Drive + rui.lxi.be），后续更新只下约 9MB 小包替换 app.asar。2.0.0 用户请先手动下载 setup 安装包升级一次，之后即可应用内小包更新。公告源已切到自己的仓库，不再弹上游公告。",
+  "notes": "2.0.2 修复沉浸刷剧「分集接口暂时受限」：合并上游 jackotom v10.0.1 的分集链路修复（上游风控升级导致旧链路失效）。2.0.0 / 2.0.1 用户应用内检查更新，下约 9MB 小包替换 app.asar 即可；也可手动下载 setup 安装包升级。双源：Drive + rui.lxi.be，自动 fallback。",
   "released": "2026-12-18",
-  "sha256": "eac3e3c18eacadd0f8ca0f32c0c618fc93e22a326cf98f2cae4695d55545342f",
-  "size": 212313250,
-  "version": "2.0.1",
-  "zip": "https://drive.google.com/file/d/1SJc3XZCOilR6btA0jglOYNt-L-RwmkJm/view",
-  "zipDirect": "https://drive.usercontent.google.com/download?id=1SJc3XZCOilR6btA0jglOYNt-L-RwmkJm&export=download&confirm=t",
+  "sha256": "fd82f0dfbe65fc295955c826ad157a42e1663c566bc863150f4fece49d60a441",
+  "size": 215970820,
+  "version": "2.0.2",
+  "zip": "https://drive.google.com/file/d/1TMqXzicK_jWbDh-ZOZ_QmVrdsQmyK6T1/view",
+  "zipDirect": "https://drive.usercontent.google.com/download?id=1TMqXzicK_jWbDh-ZOZ_QmVrdsQmyK6T1&export=download&confirm=t",
   "mirrors": [
-    "https://rui.lxi.be/hongguo/2.0.1/hongguo-open-player-2.0.1-win-x64.zip"
+    "https://rui.lxi.be/hongguo/2.0.2/hongguo-open-player-2.0.2-win-x64.zip"
   ],
-  "setup": "https://drive.google.com/file/d/1segITbnqKoXaP76dmSt5Dq7hLQyiXBfq/view",
-  "setupDirect": "https://drive.usercontent.google.com/download?id=1segITbnqKoXaP76dmSt5Dq7hLQyiXBfq&export=download&confirm=t",
+  "setup": "https://drive.google.com/file/d/1bpOa1aKqhFfGUUNdXADOWNkfnwWoQpTk/view",
+  "setupDirect": "https://drive.usercontent.google.com/download?id=1bpOa1aKqhFfGUUNdXADOWNkfnwWoQpTk&export=download&confirm=t",
   "setupMirrors": [
-    "https://rui.lxi.be/hongguo/2.0.1/hongguo-open-player-setup-2.0.1.exe"
+    "https://rui.lxi.be/hongguo/2.0.2/hongguo-open-player-setup-2.0.2.exe"
   ],
   "patch": {
     "minVersion": "2.0.0",
-    "sha256": "2b2ceff183092b15b37d0639e6f7f00291be0b229d6caadb8b9811551f352ff5",
-    "size": 9201320,
-    "zipDirect": "https://drive.usercontent.google.com/download?id=1idQtGLDWgbRxiIpHezhljQPsGcC1yzju&export=download&confirm=t",
+    "sha256": "52dde38bdcc6007d732bab88d376acc1efbb6d9e9c970afbbb4af678f941825f",
+    "size": 9219865,
+    "zipDirect": "https://drive.usercontent.google.com/download?id=14CFJA8yEJ_aD1-6FUqQk3JjQwFXlCrLZ&export=download&confirm=t",
     "mirrors": [
-      "https://rui.lxi.be/hongguo/2.0.1/hongguo-open-player-2.0.1-patch.zip"
+      "https://rui.lxi.be/hongguo/2.0.2/hongguo-open-player-2.0.2-patch.zip"
     ]
   }
 }
