@@ -366,3 +366,74 @@ test('extractZipTo writes nested files even when the zip has no directory entrie
   assert.equal(fs.readFileSync(path.join(dest, 'resources', 'app.asar'), 'utf8'), 'asar-bytes');
   assert.equal(fs.readFileSync(path.join(dest, 'deep', 'nested', 'file.txt'), 'utf8'), 'hello');
 });
+
+test('pickUpdatePackage collects trusted mirrors for patch and full packages', () => {
+  const latest = {
+    version: '1.2.8',
+    zipDirect: 'https://drive.usercontent.google.com/download?id=full',
+    mirrors: ['https://rui.lxi.be/hongguo/1.2.8/full.zip', 'https://evil.example.com/full.zip'],
+    size: 100,
+    sha256: 'f'.repeat(64),
+    patch: {
+      zipDirect: 'https://drive.usercontent.google.com/download?id=patch',
+      mirrors: ['https://rui.lxi.be/hongguo/1.2.8/patch.zip'],
+      size: 10,
+      sha256: 'a'.repeat(64),
+      minVersion: '1.2.5',
+    },
+  };
+  assert.equal(isAllowedDownloadUrl('https://rui.lxi.be/hongguo/1.2.8/patch.zip'), true);
+  assert.deepEqual(pickUpdatePackage(latest, '1.2.7').urls,
+    [latest.patch.zipDirect, 'https://rui.lxi.be/hongguo/1.2.8/patch.zip']);
+  assert.deepEqual(pickUpdatePackage(latest, '1.2.0').urls,
+    [latest.zipDirect, 'https://rui.lxi.be/hongguo/1.2.8/full.zip']);
+});
+
+test('download falls back to the lxi mirror when Drive is unreachable', async () => {
+  const zip = new AdmZip();
+  zip.addFile('resources/app.asar', Buffer.from('mirrored-asar'));
+  const zipBytes = zip.toBuffer();
+  const sha = crypto.createHash('sha256').update(zipBytes).digest('hex');
+  const latest = {
+    version: '9.9.9',
+    zipDirect: 'https://drive.usercontent.google.com/download?id=full',
+    size: zipBytes.length,
+    sha256: sha,
+    patch: {
+      zipDirect: 'https://drive.usercontent.google.com/download?id=patch',
+      mirrors: ['https://rui.lxi.be/hongguo/9.9.9/patch.zip'],
+      size: zipBytes.length,
+      sha256: sha,
+      minVersion: '1.0.0',
+    },
+  };
+  const fetched = [];
+  const fetchImpl = async (url) => {
+    const u = String(url);
+    if (u.includes('api.github.com')) {
+      return { ok: true, json: async () => ({ content: Buffer.from(JSON.stringify(latest), 'utf8').toString('base64') }) };
+    }
+    fetched.push(u);
+    if (u.includes('drive.usercontent.google.com')) throw new Error('fetch failed');
+    return {
+      ok: true,
+      headers: { get: (n) => (n === 'content-length' ? String(zipBytes.length) : null) },
+      body: new ReadableStream({ start(c) { c.enqueue(zipBytes); c.close(); } }),
+    };
+  };
+  const { installDir, execPath } = makeFakeInstall();
+  const service = createUpdateService({
+    fetchImpl,
+    platform: 'win32',
+    execPath,
+    tmpRoot: fs.mkdtempSync(path.join(os.tmpdir(), 'hg-tmp-')),
+    currentVersion: '1.2.7',
+    quitImpl: () => {},
+    quitDelayMs: 5,
+  });
+  await service.start();
+  await waitForPhase(service, 'ready');
+  assert.deepEqual(fetched, [latest.patch.zipDirect, 'https://rui.lxi.be/hongguo/9.9.9/patch.zip']);
+  assert.equal((await service.apply()).phase, 'done');
+  assert.equal(fs.readFileSync(path.join(installDir, 'resources', 'app.asar'), 'utf8'), 'mirrored-asar');
+});

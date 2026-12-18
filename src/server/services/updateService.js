@@ -66,14 +66,30 @@ function pickDownloadUrl(latest) {
 // just that. The patch replaces app.asar wholesale, so it upgrades any
 // install whose runtime files are unchanged; anything older, or a patch
 // hosted somewhere untrusted, falls back to the full package.
+// Dual-source mirrors: latest.json may carry a `mirrors` array (same zip,
+// same size + SHA-256) next to zipDirect, for the full package and for the
+// patch. Downloads try each trusted URL in order — Google Drive first, then
+// Rui's rui.lxi.be mirror — so a source that is unreachable (e.g. Drive
+// without a global proxy) no longer blocks the update.
+function collectMirrorUrls(primary, mirrors) {
+  const urls = [];
+  for (const candidate of [primary, ...(Array.isArray(mirrors) ? mirrors : [])]) {
+    const url = String(candidate || '');
+    if (url && isAllowedDownloadUrl(url) && !urls.includes(url)) urls.push(url);
+  }
+  return urls;
+}
+
 function pickUpdatePackage(latest, currentVersion) {
   const patch = latest?.patch;
   if (patch && patch.zipDirect &&
       isAllowedDownloadUrl(patch.zipDirect) &&
       !isNewerVersion(String(patch.minVersion || '0.0.0'), String(currentVersion || '0.0.0'))) {
-    return { kind: 'patch', url: String(patch.zipDirect), size: Number(patch.size) || 0, sha256: String(patch.sha256 || '') };
+    const urls = collectMirrorUrls(patch.zipDirect, patch.mirrors);
+    return { kind: 'patch', url: urls[0] || '', urls, size: Number(patch.size) || 0, sha256: String(patch.sha256 || '') };
   }
-  return { kind: 'full', url: pickDownloadUrl(latest), size: Number(latest?.size) || 0, sha256: String(latest?.sha256 || '') };
+  const urls = collectMirrorUrls(pickDownloadUrl(latest), latest?.mirrors);
+  return { kind: 'full', url: urls[0] || pickDownloadUrl(latest), urls, size: Number(latest?.size) || 0, sha256: String(latest?.sha256 || '') };
 }
 
 function isAllowedDownloadUrl(urlStr) {
@@ -86,8 +102,9 @@ function isAllowedDownloadUrl(urlStr) {
       h.endsWith('.googleusercontent.com') ||
       h === 'github.com' ||
       h.endsWith('.githubusercontent.com') ||
-      // Rui's own LXI.be mirror host (release zips mirrored there since 1.1.6;
-      // latest.json points at it from 1.1.8 onward).
+      // Rui's own LXI.be mirror hosts (release zips mirrored there since
+      // 1.1.6; rui.lxi.be is the current dual-source mirror).
+      h === 'rui.lxi.be' ||
       h === 'zrz.lxi.be';
   } catch (_) {
     return false;
@@ -301,17 +318,13 @@ function createUpdateService(deps = {}) {
     throw Object.assign(new Error('无法获取更新信息，请检查网络后重试'), { code: 'UPDATE_UNAVAILABLE' });
   }
 
-  async function runDownload(latest, pkg) {
-    const url = pkg.url;
-    const dir = path.join(tmpRoot, `hongguo-update-${latest.version}`);
-    await fs.promises.mkdir(dir, { recursive: true });
-    const zipPath = path.join(dir, 'update.zip');
+  async function downloadFrom(url, pkg, zipPath) {
     const res = await fetchImpl(url, { redirect: 'follow' });
     if (!res || !res.ok || !res.body) {
       throw Object.assign(new Error(`下载更新失败（HTTP ${res ? res.status : '无响应'}）`), { code: 'UPDATE_DOWNLOAD_FAILED' });
     }
     const headerTotal = Number(res.headers?.get?.('content-length')) || 0;
-    state = { ...state, total: pkg.size || headerTotal };
+    state = { ...state, total: pkg.size || headerTotal, downloaded: 0, progress: 0 };
     let downloaded = 0;
     const counter = new Transform({
       transform(chunk, _enc, cb) {
@@ -333,9 +346,30 @@ function createUpdateService(deps = {}) {
         throw Object.assign(new Error('下载文件校验不通过，请重试'), { code: 'UPDATE_VERIFY_FAILED' });
       }
     }
-    pending = { latest, zipPath, dir, kind: pkg.kind };
-    state = { ...state, phase: 'ready' };
-    logger.info('Update', `更新包已就绪: v${latest.version} (${stat.size} 字节)`);
+    return stat;
+  }
+
+  async function runDownload(latest, pkg) {
+    const dir = path.join(tmpRoot, `hongguo-update-${latest.version}`);
+    await fs.promises.mkdir(dir, { recursive: true });
+    const zipPath = path.join(dir, 'update.zip');
+    const urls = (Array.isArray(pkg.urls) && pkg.urls.length ? pkg.urls : [pkg.url])
+      .filter(u => isAllowedDownloadUrl(u));
+    let lastError = null;
+    for (const url of urls) {
+      try {
+        const stat = await downloadFrom(url, pkg, zipPath);
+        pending = { latest, zipPath, dir, kind: pkg.kind };
+        state = { ...state, phase: 'ready' };
+        logger.info('Update', `更新包已就绪: v${latest.version} (${stat.size} 字节，源 ${new URL(url).hostname})`);
+        return;
+      } catch (error) {
+        lastError = error;
+        logger.info('Update', `更新源 ${url} 失败（${error.message}），尝试下一个镜像`);
+        state = { ...state, phase: 'downloading', progress: 0, downloaded: 0 };
+      }
+    }
+    throw lastError || Object.assign(new Error('下载更新失败'), { code: 'UPDATE_DOWNLOAD_FAILED' });
   }
 
   async function start() {
@@ -346,7 +380,7 @@ function createUpdateService(deps = {}) {
       return getState();
     }
     const pkg = pickUpdatePackage(latest, currentVersion);
-    if (!isAllowedDownloadUrl(pkg.url)) {
+    if (!pkg.urls?.length && !isAllowedDownloadUrl(pkg.url)) {
       throw Object.assign(new Error('更新下载地址不受信任'), { code: 'UPDATE_UNAVAILABLE' });
     }
     state = { phase: 'downloading', version: latest.version, progress: 0, downloaded: 0, total: pkg.size || 0, error: '' };
