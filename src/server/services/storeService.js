@@ -137,6 +137,18 @@ class StoreService {
     // 后台预转码（移植自上游 v9.0 background_compat_transcode）：看当前集时
     // 后台把后续 2 集提前解密/转码，切集秒开；默认开，未存过视为开。
     if (typeof value.background_compat_transcode === 'boolean') valid.background_compat_transcode = value.background_compat_transcode;
+    // 顶栏入口自定义（移植自上游 9.9.5 侧边栏模块开关）：隐藏列表只认已知
+    // 入口、去重，且最多隐藏 7 个，保证至少一个入口可见防锁死。
+    if (Array.isArray(value.navHiddenEntries)) {
+      const known = ['feed-comic', 'feed-real', 'hot-drama', 'real-drama', 'comic-drama', 'ai-drama', 'history', 'favorites'];
+      const hidden = [...new Set(value.navHiddenEntries.filter(key => known.includes(key)))];
+      if (hidden.length < known.length) valid.navHiddenEntries = hidden;
+    }
+    // 关灯模式（移植自上游 9.0）
+    if (typeof value.lightsOff === 'boolean') valid.lightsOff = value.lightsOff;
+    if (['horizontal', 'vertical'].includes(value.theaterLayout)) valid.theaterLayout = value.theaterLayout;
+    // 多节点竞速取源（上游 9.9.1）：默认关，显式开启才竞速
+    if (typeof value.raceSourceEnabled === 'boolean') valid.raceSourceEnabled = value.raceSourceEnabled;
     return valid;
   }
 

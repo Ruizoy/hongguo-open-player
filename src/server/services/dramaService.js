@@ -198,12 +198,29 @@ class DramaService {
   /**
    * 获取剧集详情及全部分集列表
    */
-  async getSeriesDetail(seriesId) {
+  async getSeriesDetail(seriesId, options = {}) {
     if (!seriesId) throw new Error('缺少 series_id 参数');
     const sid = String(seriesId).trim();
     const t0 = Date.now();
     logger.info('DramaService', `正在获取短剧分集详情 seriesId=${sid}`);
-    const data = await hg.fetchEpisodeList(sid);
+    // 历史恢复补拉分集（适配上游 aeb81cc）：本仓库没有上游那种「清理后分集
+    // 被清空的本地剧集注册表」，分集每次现拉；等价风险是 60 秒分集缓存里
+    // 压着一次空/坏结果，从观看历史恢复时直接卡住。故 resume 场景下首拉
+    // 失败或分集为空时，绕过缓存强制补拉一次（仅一次，不无限重试）。
+    const fetchEpisodeList = options.fetchEpisodeList || hg.fetchEpisodeList;
+    let data = null;
+    let firstError = null;
+    try {
+      data = await fetchEpisodeList(sid);
+    } catch (error) {
+      firstError = error;
+    }
+    if ((!data || !Array.isArray(data.episodes) || data.episodes.length === 0) && options.resume === true) {
+      logger.warn('DramaService', `历史恢复首拉分集为空/失败，绕过缓存补拉一次 seriesId=${sid}${firstError ? `，原因: ${firstError.message}` : ''}`);
+      data = await fetchEpisodeList(sid, { force: true });
+      firstError = null;
+    }
+    if (firstError) throw firstError;
     if (!data || !Array.isArray(data.episodes) || data.episodes.length === 0) {
       logger.error('DramaService', `未能获取到短剧分集列表 seriesId=${sid}`);
       throw new Error('未获取到该短剧的分集列表');

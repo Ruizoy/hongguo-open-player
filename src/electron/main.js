@@ -17,6 +17,53 @@ app.commandLine.appendSwitch('enable-accelerated-video-decode');
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
 let mainWindow = null;
+// 窗口置顶 / 小窗模式（移植自上游 9.x 小窗 + 9.9 大窗布局思路）：
+// 小窗约 400x600 且置顶、保持播放，恢复时还原之前的尺寸/位置与置顶状态。
+// 鼠标移开隐藏/暂停容易把用户困住，本移植不做（见报告说明）。
+const windowControlState = { alwaysOnTop: false, smallWindow: false, savedBounds: null, savedAlwaysOnTop: false };
+function windowControlSnapshot() {
+  return {
+    available: Boolean(mainWindow && !mainWindow.isDestroyed()),
+    alwaysOnTop: windowControlState.smallWindow || windowControlState.alwaysOnTop,
+    smallWindow: windowControlState.smallWindow
+  };
+}
+function applyWindowAction(action) {
+  if (!mainWindow || mainWindow.isDestroyed()) return windowControlSnapshot();
+  if (action === 'toggle-top') {
+    windowControlState.alwaysOnTop = !windowControlState.alwaysOnTop;
+    if (!windowControlState.smallWindow) mainWindow.setAlwaysOnTop(windowControlState.alwaysOnTop);
+    else windowControlState.savedAlwaysOnTop = windowControlState.alwaysOnTop;
+  } else if (action === 'toggle-small' || action === 'small') {
+    if (!windowControlState.smallWindow) {
+      windowControlState.savedBounds = mainWindow.getBounds();
+      windowControlState.savedAlwaysOnTop = windowControlState.alwaysOnTop;
+      windowControlState.smallWindow = true;
+      mainWindow.setMinimumSize(360, 520);
+      const bounds = windowControlState.savedBounds;
+      mainWindow.setBounds({ x: bounds.x, y: bounds.y, width: 400, height: 600 });
+      mainWindow.setAlwaysOnTop(true);
+      mainWindow.focus();
+    } else if (action === 'toggle-small') {
+      restoreWindowSize();
+    }
+  } else if (action === 'restore') {
+    if (windowControlState.smallWindow) restoreWindowSize();
+  }
+  setupMenu();
+  return windowControlSnapshot();
+}
+function restoreWindowSize() {
+  windowControlState.smallWindow = false;
+  windowControlState.alwaysOnTop = windowControlState.savedAlwaysOnTop;
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.setMinimumSize(960, 640);
+  if (windowControlState.savedBounds) mainWindow.setBounds(windowControlState.savedBounds);
+  mainWindow.setAlwaysOnTop(windowControlState.alwaysOnTop);
+  mainWindow.focus();
+}
+// 本地服务端通过此桥转发渲染层的窗口控制请求（无 preload/IPC 的现有架构）
+globalThis.__hongguoWindowControl = { getState: windowControlSnapshot, apply: applyWindowAction };
 let serverInstance = null;
 let serverStart = null;
 let windowCreation = null;
@@ -115,7 +162,12 @@ async function buildWindow() {
   window.webContents.on('will-navigate', guardNavigation);
   window.webContents.on('will-redirect', guardNavigation);
   window.on('closed', () => {
-    if (mainWindow === window) mainWindow = null;
+    if (mainWindow === window) {
+      mainWindow = null;
+      windowControlState.alwaysOnTop = false;
+      windowControlState.smallWindow = false;
+      windowControlState.savedBounds = null;
+    }
   });
 
   for (let attempt = 1; attempt <= 5; attempt++) {
@@ -224,6 +276,19 @@ function setupMenu() {
     {
       label: '窗口',
       submenu: [
+        {
+          label: '窗口置顶',
+          type: 'checkbox',
+          checked: windowControlState.smallWindow || windowControlState.alwaysOnTop,
+          click: () => applyWindowAction('toggle-top')
+        },
+        {
+          label: '小窗模式（400×600 置顶）',
+          type: 'checkbox',
+          checked: windowControlState.smallWindow,
+          click: () => applyWindowAction('toggle-small')
+        },
+        { type: 'separator' },
         { role: 'minimize', label: '最小化' },
         { role: 'zoom', label: '缩放' },
         ...(isMac

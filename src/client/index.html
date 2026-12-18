@@ -18,14 +18,14 @@
           <span class="brand-name"><span class="brand-accent">红果</span><span class="brand-suffix">开源播放器</span></span>
         </div>
         <nav class="nav-tabs">
-          <button class="nav-item" :class="{ active: viewMode === 'feed' && feedKind === 'comic' }" @click="enterFeed('comic')">🎞️ 漫剧推荐</button>
-          <button class="nav-item" :class="{ active: viewMode === 'feed' && feedKind === 'real' }" @click="enterFeed('real')">🎥 真人剧推荐</button>
-          <button class="nav-item" :class="{ active: currentTab === 'hot-drama' && viewMode === 'catalog' }" @click="switchTab('hot-drama')">🔥 热门榜单</button>
-          <button class="nav-item" :class="{ active: currentTab === 'real-drama' && viewMode === 'catalog' }" @click="switchTab('real-drama')">🎭 真人短剧</button>
-          <button class="nav-item" :class="{ active: currentTab === 'comic-drama' && viewMode === 'catalog' }" @click="switchTab('comic-drama')">🎨 精品漫剧</button>
-          <button class="nav-item" :class="{ active: currentTab === 'ai-drama' && viewMode === 'catalog' }" @click="switchTab('ai-drama')">🤖 AI 短剧</button>
-          <button class="nav-item" :class="{ active: currentTab === 'history' }" @click="switchTab('history')">🕒 观影历史</button>
-          <button class="nav-item" :class="{ active: currentTab === 'favorites' }" @click="switchTab('favorites')">⭐ 我的收藏</button>
+          <button v-if="isNavEntryVisible(\'feed-comic\')" class="nav-item" :class="{ active: viewMode === 'feed' && feedKind === 'comic' }" @click="enterFeed('comic')">🎞️ 漫剧推荐</button>
+          <button v-if="isNavEntryVisible(\'feed-real\')" class="nav-item" :class="{ active: viewMode === 'feed' && feedKind === 'real' }" @click="enterFeed('real')">🎥 真人剧推荐</button>
+          <button v-if="isNavEntryVisible(\'hot-drama\')" class="nav-item" :class="{ active: currentTab === 'hot-drama' && viewMode === 'catalog' }" @click="switchTab('hot-drama')">🔥 热门榜单</button>
+          <button v-if="isNavEntryVisible(\'real-drama\')" class="nav-item" :class="{ active: currentTab === 'real-drama' && viewMode === 'catalog' }" @click="switchTab('real-drama')">🎭 真人短剧</button>
+          <button v-if="isNavEntryVisible(\'comic-drama\')" class="nav-item" :class="{ active: currentTab === 'comic-drama' && viewMode === 'catalog' }" @click="switchTab('comic-drama')">🎨 精品漫剧</button>
+          <button v-if="isNavEntryVisible(\'ai-drama\')" class="nav-item" :class="{ active: currentTab === 'ai-drama' && viewMode === 'catalog' }" @click="switchTab('ai-drama')">🤖 AI 短剧</button>
+          <button v-if="isNavEntryVisible(\'history\')" class="nav-item" :class="{ active: currentTab === 'history' }" @click="switchTab('history')">🕒 观影历史</button>
+          <button v-if="isNavEntryVisible(\'favorites\')" class="nav-item" :class="{ active: currentTab === 'favorites' }" @click="switchTab('favorites')">⭐ 我的收藏</button>
         </nav>
       </div>
 
@@ -68,6 +68,7 @@
               <line x1="3.5" y1="12" x2="20.5" y2="12"></line>
               <line x1="3.5" y1="18" x2="20.5" y2="18"></line>
             </svg>
+            <span v-if="updateBadgeVisible" class="update-badge-dot" aria-label="有新版本"></span>
           </button>
 
           <!-- 下拉菜单 -->
@@ -84,13 +85,34 @@
               <span class="dropdown-icon">📁</span>
               <span class="dropdown-label">打开日志目录</span>
             </button>
+            <button class="dropdown-item" @click="applyWindowAction('toggle-top')" :disabled="!windowControl.available">
+              <span class="dropdown-icon">📌</span>
+              <span class="dropdown-label">{{ windowControl.available ? (windowControl.alwaysOnTop ? '取消窗口置顶' : '窗口置顶') : '窗口置顶（桌面版可用）' }}</span>
+            </button>
+            <button class="dropdown-item" @click="applyWindowAction('toggle-small')" :disabled="!windowControl.available">
+              <span class="dropdown-icon">🪟</span>
+              <span class="dropdown-label">{{ windowControl.available ? (windowControl.smallWindow ? '恢复窗口大小' : '小窗模式') : '小窗模式（桌面版可用）' }}</span>
+            </button>
+            <button class="dropdown-item" @click="toggleRaceSource" :aria-pressed="raceSourceEnabled">
+              <span class="dropdown-icon">⚡</span>
+              <span class="dropdown-label">多节点竞速取源（实验）：{{ raceSourceEnabled ? '已开启' : '已关闭' }}</span>
+            </button>
+            <button class="dropdown-item" @click="openDiagnosticsModal">
+              <span class="dropdown-icon">🩺</span>
+              <span class="dropdown-label">播放诊断</span>
+            </button>
             <button class="dropdown-item" @click="openLogFile">
               <span class="dropdown-icon">📄</span>
               <span class="dropdown-label">查看运行日志</span>
             </button>
+            <button class="dropdown-item" @click="openNavSettingsModal">
+              <span class="dropdown-icon">🧭</span>
+              <span class="dropdown-label">导航入口设置</span>
+            </button>
             <button class="dropdown-item" @click="checkForUpdateFromMenu">
               <span class="dropdown-icon">⬆️</span>
-              <span class="dropdown-label">检查更新</span>
+              <span class="dropdown-label">{{ updateMenuLabel }}</span>
+              <span v-if="updateBadgeVisible" class="update-badge-dot update-badge-dot-inline" aria-hidden="true"></span>
             </button>
             <div class="dropdown-divider"></div>
             <button class="dropdown-item" @click="openGithubRepo">
@@ -213,9 +235,11 @@
       </div>
 
       <!-- 沉浸式剧场/播放器视图 -->
-      <div v-if="viewMode === 'theater'" class="theater-view">
+      <div v-if="viewMode === 'theater'" class="theater-view" :class="{ 'layout-vertical': theaterLayout === 'vertical' }">
+        <!-- 关灯模式暗幕：压暗选集侧栏等周边，点击暗处开灯；播放器浮于暗幕之上 -->
+        <div v-if="lightsOff" class="lights-off-scrim" @click="toggleLightsOff(false)" title="点击开灯"></div>
         <!-- 播放器主体 (竖屏 9:16) -->
-        <div class="player-container" :class="{ 'is-fullscreen': isFullscreen, 'controls-hidden': isControlsHidden }" tabindex="-1" @pointermove="resetControlsTimer" @mousemove="resetControlsTimer" @click="resetControlsTimer">
+        <div class="player-container" :class="{ 'is-fullscreen': isFullscreen, 'controls-hidden': isControlsHidden, 'lights-off-active': lightsOff }" tabindex="-1" @pointermove="resetControlsTimer" @mousemove="resetControlsTimer" @click="resetControlsTimer">
           <div class="player-header">
             <button class="back-btn" @click="closeTheater"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12.5 4.5 7 10l5.5 5.5"/><path d="M7.5 10H17"/></svg><span>退出播放</span></button>
             <div class="now-playing-info">
@@ -242,6 +266,7 @@
                 </svg>
                 <span class="sidebar-toggle-label">{{ sidebarOpen ? '隐藏侧边栏' : '显示侧边栏' }}</span>
               </button>
+              <button class="sidebar-toggle-btn" @click="toggleTheaterLayout" :title="theaterLayout === 'vertical' ? '切换横排布局（选集在右侧）' : '切换竖排布局（选集在下方）'">{{ theaterLayout === 'vertical' ? '↔ 横排' : '↕ 竖排' }}</button>
             </div>
           </div>
 
@@ -368,6 +393,8 @@
                 </button>
                 <!-- Anime4K 画质增强 -->
                 <button class="ctrl-btn enhance-btn" :class="{ active: enhanceEnabled }" @click="toggleEnhance" :title="enhanceEnabled ? '关闭 Anime4K 2x 画质增强' : '开启 Anime4K 2x 画质增强（只增强播放画面，下载保持原画）'">Anime4K 2x</button>
+                <!-- 关灯模式 -->
+                <button class="ctrl-btn lights-btn" :class="{ active: lightsOff }" @click="toggleLightsOff()" :aria-pressed="lightsOff" :title="lightsOff ? '开灯（恢复周围亮度，也可按 Esc）' : '关灯：压暗周边界面，聚焦画面 (L)'">{{ lightsOff ? '💡 开灯' : '🌙 关灯' }}</button>
                 <!-- 全屏 -->
                 <button class="ctrl-btn" @click="toggleFullscreen" title="全屏 (F)">⛶</button>
               </div>
@@ -589,6 +616,7 @@
               <div class="feed-meta">
                 <h3 class="feed-title">{{ item.series_title }}</h3>
                 <span class="feed-ep-badge">第 {{ item.epIndex || 1 }} 集<template v-if="item.episodes.length"> / 全 {{ item.episodes.length }} 集</template><template v-else-if="item.episode_count"> / 全 {{ item.episode_count }} 集</template></span>
+                <span v-if="formatLikeCount(item.likeCount)" class="feed-like-badge" title="点赞数">👍 {{ formatLikeCount(item.likeCount) }}</span>
                 <p v-if="item.intro || item.description" class="feed-intro">{{ item.intro || item.description }}</p>
               </div>
               <div class="feed-actions">
@@ -904,6 +932,54 @@
       </div>
     </div>
 
+    <!-- 导航入口设置弹窗（顶栏入口逐项显示/隐藏） -->
+    <div v-if="showNavSettingsModal" class="shortcuts-modal-overlay" @click.self="closeNavSettingsModal">
+      <div class="shortcuts-modal" role="dialog" aria-modal="true" aria-label="导航入口设置">
+        <div class="shortcuts-modal-header">
+          <div class="shortcuts-header-title">
+            <span class="shortcuts-header-icon">🧭</span>
+            <h3>导航入口设置</h3>
+          </div>
+          <button class="modal-close-btn" @click="closeNavSettingsModal" title="关闭 (Esc)">✕</button>
+        </div>
+        <div class="shortcuts-modal-body">
+          <p class="nav-settings-hint">选择顶栏显示哪些入口，点击立即生效并自动记住。至少保留一个入口；隐藏当前页时会自动跳到第一个可见入口。</p>
+          <div class="nav-settings-list">
+            <div v-for="entry in NAV_ENTRIES" :key="entry.key" class="nav-settings-row">
+              <span class="nav-settings-label">{{ entry.label }}</span>
+              <button type="button" class="danmaku-switch" :class="{ active: isNavEntryVisible(entry.key) }" :aria-pressed="isNavEntryVisible(entry.key)" @click="toggleNavEntry(entry.key)">{{ isNavEntryVisible(entry.key) ? '已显示' : '已隐藏' }}</button>
+            </div>
+          </div>
+        </div>
+        <div class="shortcuts-modal-footer">
+          <button class="shortcuts-confirm-btn" @click="resetNavEntries">恢复默认</button>
+          <button class="shortcuts-confirm-btn" @click="closeNavSettingsModal">完成</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 播放诊断弹窗（一键复制/导出，已脱敏） -->
+    <div v-if="showDiagnosticsModal" class="shortcuts-modal-overlay" @click.self="closeDiagnosticsModal">
+      <div class="shortcuts-modal diagnostics-modal" role="dialog" aria-modal="true" aria-label="播放诊断">
+        <div class="shortcuts-modal-header">
+          <div class="shortcuts-header-title">
+            <span class="shortcuts-header-icon">🩺</span>
+            <h3>播放诊断</h3>
+          </div>
+          <button class="modal-close-btn" @click="closeDiagnosticsModal" title="关闭 (Esc)">✕</button>
+        </div>
+        <div class="shortcuts-modal-body">
+          <p class="nav-settings-hint">以下信息已脱敏（不含凭据与完整设备 ID），播放出问题时可复制发给维护者排查。</p>
+          <pre class="diagnostics-text">{{ diagnosticsLoading ? '正在收集诊断信息…' : diagnosticsText }}</pre>
+        </div>
+        <div class="shortcuts-modal-footer">
+          <button class="shortcuts-confirm-btn" @click="copyDiagnostics" :disabled="!diagnosticsText">复制诊断信息</button>
+          <button class="shortcuts-confirm-btn" @click="exportDiagnostics" :disabled="!diagnosticsText">导出文本</button>
+          <button class="shortcuts-confirm-btn" @click="closeDiagnosticsModal">关闭</button>
+        </div>
+      </div>
+    </div>
+
     <!-- 快捷键指南弹窗 -->
     <div v-if="showShortcutsModal" class="shortcuts-modal-overlay" @click.self="closeShortcutsModal">
       <div class="shortcuts-modal" role="dialog" aria-modal="true" tabindex="-1" aria-label="快捷键指南">
@@ -947,6 +1023,10 @@
             <div class="shortcut-item">
               <div class="keys"><kbd>J</kbd></div>
               <div class="desc">显示 / 隐藏选集侧边栏</div>
+            </div>
+            <div class="shortcut-item">
+              <div class="keys"><kbd>L</kbd></div>
+              <div class="desc">关灯 / 开灯（压暗播放器周边界面）</div>
             </div>
             <div class="shortcut-item">
               <div class="keys"><kbd>Esc</kbd></div>
