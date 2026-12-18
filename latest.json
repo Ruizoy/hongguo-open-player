@@ -1,8 +1,8 @@
 {
-  "notes": "2.0.2 修复沉浸刷剧「分集接口暂时受限」：合并上游 jackotom v10.0.1 的分集链路修复（上游风控升级导致旧链路失效）。2.0.0 / 2.0.1 用户应用内检查更新，下约 9MB 小包替换 app.asar 即可；也可手动下载 setup 安装包升级。双源：Drive + rui.lxi.be，自动 fallback。",
+  "notes": "2.0.2 修复沉浸刷剧「分集接口暂时受限」：合并上游 jackotom v10.0.1 的分集链路修复（上游风控升级导致旧链路失效）。界面默认浅色（jackotom 浅色配色，顶栏右上角可切换深色）。2.0.0 / 2.0.1 用户应用内检查更新，下约 9MB 小包替换 app.asar 即可；也可手动下载 setup 安装包升级。双源：Drive + rui.lxi.be，自动 fallback。",
   "released": "2026-12-18",
-  "sha256": "fd82f0dfbe65fc295955c826ad157a42e1663c566bc863150f4fece49d60a441",
-  "size": 215970820,
+  "sha256": "d73edb1733e1da4ec46c0916484d0a016ed8d3296bcb9dc666664185c556bff3",
+  "size": 215971073,
   "version": "2.0.2",
   "zip": "https://drive.google.com/file/d/1TMqXzicK_jWbDh-ZOZ_QmVrdsQmyK6T1/view",
   "zipDirect": "https://drive.usercontent.google.com/download?id=1TMqXzicK_jWbDh-ZOZ_QmVrdsQmyK6T1&export=download&confirm=t",
@@ -16,8 +16,8 @@
   ],
   "patch": {
     "minVersion": "2.0.0",
-    "sha256": "52dde38bdcc6007d732bab88d376acc1efbb6d9e9c970afbbb4af678f941825f",
-    "size": 9219865,
+    "sha256": "ef0f37269e9a901c54220e62511c8328c61cfa2d5f6be64f90a8ede5054c9097",
+    "size": 9220117,
     "zipDirect": "https://drive.usercontent.google.com/download?id=14CFJA8yEJ_aD1-6FUqQk3JjQwFXlCrLZ&export=download&confirm=t",
     "mirrors": [
       "https://rui.lxi.be/hongguo/2.0.2/hongguo-open-player-2.0.2-patch.zip"
