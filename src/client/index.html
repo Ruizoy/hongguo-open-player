@@ -18,14 +18,14 @@
           <span class="brand-name"><span class="brand-accent">红果</span><span class="brand-suffix">开源播放器</span></span>
         </div>
         <nav class="nav-tabs">
-          <button v-if="isNavEntryVisible(\'feed-comic\')" class="nav-item" :class="{ active: viewMode === 'feed' && feedKind === 'comic' }" @click="enterFeed('comic')">🎞️ 漫剧推荐</button>
-          <button v-if="isNavEntryVisible(\'feed-real\')" class="nav-item" :class="{ active: viewMode === 'feed' && feedKind === 'real' }" @click="enterFeed('real')">🎥 真人剧推荐</button>
-          <button v-if="isNavEntryVisible(\'hot-drama\')" class="nav-item" :class="{ active: currentTab === 'hot-drama' && viewMode === 'catalog' }" @click="switchTab('hot-drama')">🔥 热门榜单</button>
-          <button v-if="isNavEntryVisible(\'real-drama\')" class="nav-item" :class="{ active: currentTab === 'real-drama' && viewMode === 'catalog' }" @click="switchTab('real-drama')">🎭 真人短剧</button>
-          <button v-if="isNavEntryVisible(\'comic-drama\')" class="nav-item" :class="{ active: currentTab === 'comic-drama' && viewMode === 'catalog' }" @click="switchTab('comic-drama')">🎨 精品漫剧</button>
-          <button v-if="isNavEntryVisible(\'ai-drama\')" class="nav-item" :class="{ active: currentTab === 'ai-drama' && viewMode === 'catalog' }" @click="switchTab('ai-drama')">🤖 AI 短剧</button>
-          <button v-if="isNavEntryVisible(\'history\')" class="nav-item" :class="{ active: currentTab === 'history' }" @click="switchTab('history')">🕒 观影历史</button>
-          <button v-if="isNavEntryVisible(\'favorites\')" class="nav-item" :class="{ active: currentTab === 'favorites' }" @click="switchTab('favorites')">⭐ 我的收藏</button>
+          <button v-if="isNavEntryVisible('feed-comic')" class="nav-item" :class="{ active: viewMode === 'feed' && feedKind === 'comic' }" @click="enterFeed('comic')">🎞️ 漫剧推荐</button>
+          <button v-if="isNavEntryVisible('feed-real')" class="nav-item" :class="{ active: viewMode === 'feed' && feedKind === 'real' }" @click="enterFeed('real')">🎥 真人剧推荐</button>
+          <button v-if="isNavEntryVisible('hot-drama')" class="nav-item" :class="{ active: currentTab === 'hot-drama' && viewMode === 'catalog' }" @click="switchTab('hot-drama')">🔥 热门榜单</button>
+          <button v-if="isNavEntryVisible('real-drama')" class="nav-item" :class="{ active: currentTab === 'real-drama' && viewMode === 'catalog' }" @click="switchTab('real-drama')">🎭 真人短剧</button>
+          <button v-if="isNavEntryVisible('comic-drama')" class="nav-item" :class="{ active: currentTab === 'comic-drama' && viewMode === 'catalog' }" @click="switchTab('comic-drama')">🎨 精品漫剧</button>
+          <button v-if="isNavEntryVisible('ai-drama')" class="nav-item" :class="{ active: currentTab === 'ai-drama' && viewMode === 'catalog' }" @click="switchTab('ai-drama')">🤖 AI 短剧</button>
+          <button v-if="isNavEntryVisible('history')" class="nav-item" :class="{ active: currentTab === 'history' }" @click="switchTab('history')">🕒 观影历史</button>
+          <button v-if="isNavEntryVisible('favorites')" class="nav-item" :class="{ active: currentTab === 'favorites' }" @click="switchTab('favorites')">⭐ 我的收藏</button>
         </nav>
       </div>
 

@@ -5,6 +5,7 @@ const { maskSensitive, maskId, collectDiagnostics } = require('../../src/server/
 test('diagnostics masking hides device ids, tokens, cookies and proxy credentials', () => {
   const masked = maskSensitive([
     'device_id=123456789012345 iid=987654321098765',
+    'anonymous register cdid=91d56f7e-c027-4ce9-9a3c-229d59a13c3b',
     'Authorization: Bearer abcdef0123456789abcdef0123456789',
     'Cookie: session=supersecretvalue',
     'https://user:pass@proxy.example.com:8080/path?token=abc123&sign=xyz',
@@ -12,6 +13,8 @@ test('diagnostics masking hides device ids, tokens, cookies and proxy credential
   ].join('\n'));
   assert.ok(!masked.includes('123456789012345'));
   assert.ok(!masked.includes('987654321098765'));
+  assert.ok(!masked.includes('91d56f7e-c027-4ce9-9a3c-229d59a13c3b'));
+  assert.ok(masked.includes('cdid=91d***3b'));
   assert.ok(!masked.includes('supersecretvalue'));
   assert.ok(!masked.includes('user:pass'));
   assert.ok(!masked.includes('abc123'));

@@ -107,3 +107,14 @@ test('lights-off toggles and persists preference', async () => {
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(saved, [{ lightsOff: true }, { lightsOff: false }]);
 });
+
+test('index.html template compiles to parseable JS (no escaped quotes in attributes)', () => {
+  const { compile } = require('@vue/compiler-dom');
+  const html = fs.readFileSync(require.resolve('../../src/client/index.html'), 'utf8');
+  const body = html.match(/<body[^>]*>([\s\S]*)<\/body>/)[1]
+    .replace(/<script[\s\S]*?<\/script>/g, '');
+  const { code } = compile(body, { mode: 'function' });
+  // 生成代码必须能被 JS 引擎解析；属性里写 \' 会在这里抛 SyntaxError，
+  // 浏览器端表现为启动黑屏（真机验证曾漏检，故补此测试）。
+  assert.doesNotThrow(() => new Function('Vue', code));
+});

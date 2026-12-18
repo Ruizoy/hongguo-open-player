@@ -7,13 +7,15 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 
-// 脱敏：长数字串（设备 ID/iid）、长十六进制串（令牌/密钥）、URL 查询串、
-// Authorization/Cookie 头、代理 URL 里的账号密码，一律打码。
+// 脱敏：长数字串（设备 ID/iid）、UUID（cdid 等设备标识）、长十六进制串
+// （令牌/密钥）、URL 查询串、Authorization/Cookie 头、代理 URL 里的账号
+// 密码，一律打码。UUID 与 maskId 同风格：保留头 3 尾 2。
 function maskSensitive(text) {
   return String(text ?? '')
     .replace(/(authorization|cookie|token|secret|password|api[_-]?key)\s*[:=]\s*\S+/gi, '$1=<redacted>')
     .replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^/@\s]+@/gi, '$1<redacted>@')
     .replace(/([?&][a-z0-9_.-]*(?:token|sign|key|auth|session)[a-z0-9_.-]*=)[^&\s"']+/gi, '$1<redacted>')
+    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, match => `${match.slice(0, 3)}***${match.slice(-2)}`)
     .replace(/\b\d{12,}\b/g, match => `${match.slice(0, 3)}***${match.slice(-2)}`)
     .replace(/\b[0-9a-f]{32,}\b/gi, '<redacted-hex>');
 }
