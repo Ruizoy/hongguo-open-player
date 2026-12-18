@@ -142,7 +142,7 @@ function registerAppUpdateIpc({
     const url = getLatestAppRelease()?.url
       || (Array.isArray(latestData?.mirrors) && latestData.mirrors[0])
       || latestData?.zipDirect
-      || 'https://rui.lxi.be/hongguo/2.0.1/hongguo-open-player-2.0.1-win-x64.zip';
+      || 'https://rui.lxi.be/hongguo/2.0.2/hongguo-open-player-2.0.2-win-x64.zip';
     try { await shell.openExternal(url); return { success: true }; }
     catch { return { success: false, error: '无法打开浏览器，请稍后重试' }; }
   });

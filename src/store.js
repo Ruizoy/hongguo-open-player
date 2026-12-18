@@ -163,6 +163,25 @@ function writeStoreWithCompaction(payload) {
       if (error.code !== 'STORE_TOO_LARGE') throw error;
     }
   }
+  try {
+    return { serialized: writeJsonAtomic(dataFile, payload, { maxBytes, pretty: 0 }), compacted };
+  } catch (error) {
+    if (error.code !== 'STORE_TOO_LARGE') throw error;
+  }
+  // 上游 v10.0.1：紧凑 JSON 仍超限时，按 updatedAt 从旧到新清活跃剧的分集缓存
+  // （保留 total 等元数据），逐部重试直到能写入；无可清时抛原错误。
+  const active = (Array.isArray(payload.series) ? payload.series : [])
+    .filter(item => item && typeof item === 'object' && Array.isArray(item.episodes) && item.episodes.length > 0)
+    .sort((a, b) => (Number(a.updatedAt) || 0) - (Number(b.updatedAt) || 0));
+  for (const item of active) {
+    item.episodes = [];
+    compacted = true;
+    try {
+      return { serialized: writeJsonAtomic(dataFile, payload, { maxBytes, pretty: 0 }), compacted };
+    } catch (error) {
+      if (error.code !== 'STORE_TOO_LARGE') throw error;
+    }
+  }
   return { serialized: writeJsonAtomic(dataFile, payload, { maxBytes, pretty: 0 }), compacted };
 }
 
