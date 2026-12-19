@@ -10,6 +10,23 @@ function versionParts(value) {
   return parts;
 }
 
+function manualDownloadUrl(data) {
+  const version = String(data?.tag_name || data?.version || '').replace(/^v/, '');
+  const candidates = [
+    ...(Array.isArray(data?.setupMirrors) ? data.setupMirrors : []),
+    data?.setupDirect,
+    ...(Array.isArray(data?.mirrors) ? data.mirrors : []),
+    data?.zipDirect,
+  ];
+  for (const candidate of candidates) {
+    try {
+      const u = new URL(String(candidate || ''));
+      if (u.protocol === 'https:' && (u.hostname === 'rui.lxi.be' || u.hostname === 'drive.usercontent.google.com') && !u.pathname.endsWith('/latest.json')) return u.href;
+    } catch (_) { /* skip */ }
+  }
+  return version ? `${UPDATES_URL}/${encodeURIComponent(version)}/hongguo-open-player-setup-${encodeURIComponent(version)}.exe` : `${UPDATES_URL}/`;
+}
+
 function availableRelease(data, currentVersion) {
   if (!data || data.draft || data.prerelease) return null;
   const next = versionParts(data.tag_name), current = versionParts(currentVersion);
@@ -23,8 +40,9 @@ function availableRelease(data, currentVersion) {
   return {
     changelog,
     version: data.tag_name.replace(/^v/, '').replace(/^(\d+\.\d+)\.0$/, '$1'),
-    // Never open a remote-provided URL; only this project's own update mirror.
-    url: (Array.isArray(data.mirrors) && data.mirrors[0]) || data.zipDirect || `${UPDATES_URL}/${encodeURIComponent(data.tag_name.replace(/^v/, ''))}/hongguo-open-player-${encodeURIComponent(data.tag_name.replace(/^v/, ''))}-win-x64.zip`,
+    // Manual download = setup exe direct link (lxi mirror first), never
+    // the raw latest.json manifest.
+    url: manualDownloadUrl(data),
   };
 }
 
@@ -34,4 +52,4 @@ function parseLatestYml(text) {
   return match ? { tag_name: `v${match[1]}` } : null;
 }
 
-module.exports = { availableRelease, parseLatestYml, UPDATES_URL };
+module.exports = { availableRelease, manualDownloadUrl, parseLatestYml, UPDATES_URL };

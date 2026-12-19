@@ -203,7 +203,9 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
     window.addEventListener('hongguo-playback-settings', onSettings);
     return () => { cancelled = true; window.removeEventListener('hongguo-playback-settings', onSettings); };
   }, []);
-  useEffect(() => { setCommentDraft(''); setContextMenu(null); }, [selected?.series_id]);
+  // 切到下一部剧（滚轮/上下键）时关掉所有季面板，避免面板残留在新剧上。
+  // 点季切换成功本来就会关面板，这里一并覆盖。
+  useEffect(() => { setCommentDraft(''); setContextMenu(null); setSeasonsOpen(false); setSeasonsError(''); }, [selected?.series_id]);
   useEffect(() => {
     if (!playing) setHoldSpeedActive(false);
   }, [playing]);
@@ -362,15 +364,26 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
   useEffect(() => () => playController.current?.abort(), []);
 
   // 刷到接近末尾自动续拉下一批追加（去重），不再卡在首批 25 部。
+  // 分页会话只有约 2 分钟有效期，刷到末尾时游标常已失效、或榜单本身
+  // hasMore=false 只够一批：这时强制刷新推荐开新会话，从第 1 页重新
+  // 逐页拉、去重已刷过的，持续补新批次；连续多轮刷新都拉不到新剧
+  // 才视为真到底（moveBy 循环并提示）。
   const loadMoreFeed = useCallback(async () => {
-    if (!active || tab === 'follow' || loadingMoreRef.current || feedExhaustedRef.current) return 0;
+    if (!active || tab === 'follow' || loadingMoreRef.current) return 0;
     loadingMoreRef.current = true;
     try {
       const known = new Set(itemsRef.current.map(item => String(item.series_id)));
       let fresh = leftoverRef.current.filter(item => !known.has(String(item.series_id)));
       leftoverRef.current = [];
+      const collect = results => {
+        for (const item of normalizeImmersiveItems(results)) {
+          const id = String(item.series_id);
+          if (!known.has(id) && !fresh.some(entry => String(entry.series_id) === id)) fresh.push(item);
+        }
+      };
+      // 先按现有游标续拉
       let guard = 0;
-      while (fresh.length < FEED_BATCH_SIZE && !feedExhaustedRef.current && guard < FEED_MAX_PAGES) {
+      while (fresh.length < FEED_BATCH_SIZE && !feedExhaustedRef.current && guard < 12) {
         guard += 1;
         const page = nextPageRef.current;
         let result;
@@ -379,23 +392,37 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
             source: 'hongguo', category, page, forceRefresh: false, catalogChannel,
           }), { message: '沉浸片单加载超时，请重试' });
         } catch { break; }
-        if (!result?.success) break;
+        if (!result?.success) break; // 游标失效等：下面刷新推荐兜底
         nextPageRef.current = page + 1;
         if (result.hasMore === false) feedExhaustedRef.current = true;
-        const pageItems = normalizeImmersiveItems(result.results);
-        const newOnes = pageItems.filter(item => !known.has(String(item.series_id))
-          && !fresh.some(entry => String(entry.series_id) === String(item.series_id)));
-        fresh = [...fresh, ...newOnes];
-        if (!pageItems.length) { feedExhaustedRef.current = true; break; }
+        if (!(result.results || []).length) { feedExhaustedRef.current = true; break; }
+        collect(result.results);
+      }
+      // 游标失效/到底但还没凑够一批：刷新推荐开新会话继续拉
+      for (let round = 0; fresh.length < FEED_BATCH_SIZE && round < 3; round += 1) {
+        let page = 1;
+        let hasMore = true;
+        while (fresh.length < FEED_BATCH_SIZE && hasMore && page <= 12) {
+          let result;
+          try {
+            result = await waitForRequest(window.electronAPI.browseList({
+              source: 'hongguo', category, page, forceRefresh: page === 1, catalogChannel,
+            }), { message: '沉浸片单加载超时，请重试' });
+          } catch { break; }
+          if (!result?.success) break;
+          hasMore = result.hasMore !== false && (result.results || []).length > 0;
+          collect(result.results);
+          nextPageRef.current = page + 1;
+          feedExhaustedRef.current = !hasMore;
+          page += 1;
+        }
+        if (!hasMore && fresh.length) break;
       }
       if (fresh.length) {
         const appended = fresh.slice(0, FEED_BATCH_SIZE);
         setItems(current => normalizeImmersiveItems([...current, ...appended]));
         leftoverRef.current = fresh.slice(FEED_BATCH_SIZE);
         return appended.length;
-      } else if (guard >= FEED_MAX_PAGES) {
-        // 连续多页全是重复：视为到底，之后循环播放并提示，不再反复请求。
-        feedExhaustedRef.current = true;
       }
       return 0;
     } finally {

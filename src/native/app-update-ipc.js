@@ -8,6 +8,7 @@
  * 实现见 ./latest-json-update.js（移植自旧版 updateService）。
  */
 const { createUpdateService } = require('./latest-json-update');
+const { manualDownloadUrl } = require('./app-update');
 
 function registerAppUpdateIpc({
   ipcMain,
@@ -119,7 +120,7 @@ function registerAppUpdateIpc({
       updateRequest = service.fetchLatest()
         .then(data => {
           const release = data?.version
-            ? availableRelease({ tag_name: `v${data.version}`, zipDirect: data.zipDirect, mirrors: data.mirrors, changelog: data.changelog, notes: data.notes }, APP_VERSION)
+            ? availableRelease({ tag_name: `v${data.version}`, zipDirect: data.zipDirect, mirrors: data.mirrors, setupMirrors: data.setupMirrors, setupDirect: data.setupDirect, changelog: data.changelog, notes: data.notes }, APP_VERSION)
             : null;
           return { release, data: release ? data : null, error: '' };
         })
@@ -139,12 +140,15 @@ function registerAppUpdateIpc({
     if (IS_PREVIEW || !mainWindow || event.sender !== mainWindow.webContents || getCurrentSettings().app_updates_enabled === false) {
       return { success: false, error: '更新信息已失效，请稍后重试' };
     }
-    const url = getLatestAppRelease()?.url
-      || (Array.isArray(latestData?.setupMirrors) && latestData.setupMirrors[0])
-      || (Array.isArray(latestData?.mirrors) && latestData.mirrors[0])
-      || latestData?.setupDirect
-      || latestData?.zipDirect
-      || 'https://rui.lxi.be/hongguo/latest.json';
+    // Manual download must open the setup exe, never raw latest.json.
+    // When already on the latest version latestData is null, so fetch the
+    // manifest once to get its setup mirror; fall back to the current
+    // version's setup path on our own mirror.
+    let data = latestData;
+    if (!data && !getLatestAppRelease()?.url) {
+      try { data = await service.fetchLatest(); } catch (_) { data = null; }
+    }
+    const url = manualDownloadUrl(data || { version: APP_VERSION });
     try { await shell.openExternal(url); return { success: true }; }
     catch { return { success: false, error: '无法打开浏览器，请稍后重试' }; }
   });
