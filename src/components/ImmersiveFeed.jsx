@@ -105,6 +105,11 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
   const [localComments, setLocalComments] = useState([]);
   const [tastePrefs, setTastePrefs] = useState({ preferTags: [], blockTags: [], dislikedIds: [] });
   const [contextMenu, setContextMenu] = useState(null);
+  const [seasonsOpen, setSeasonsOpen] = useState(false);
+  const [seasons, setSeasons] = useState([]);
+  const [seasonsLoading, setSeasonsLoading] = useState(false);
+  const [seasonsError, setSeasonsError] = useState('');
+  const [seasonOpening, setSeasonOpening] = useState('');
   const listController = useRef(null);
   const playController = useRef(null);
   const feedRef = useRef(null);
@@ -707,6 +712,40 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
     setIndex(0);
   };
 
+  const openSeasons = async (event) => {
+    event?.stopPropagation?.();
+    if (!selected || seasonsLoading) return;
+    setSeasonsOpen(true); setSeasonsLoading(true); setSeasonsError(''); setSeasons([]);
+    try {
+      // 先确保当前剧登记档案，再查同系列所有季
+      await window.electronAPI.searchResolve(selected.series_id).catch(() => null);
+      const result = await window.electronAPI.findSeriesSequels(selected.series_id, { direction: 'all' });
+      if (!result?.success) throw new Error(result?.error || '查找所有季失败，请重试');
+      const list = [...(result.results || [])].sort((a, b) => (a.season || 99) - (b.season || 99));
+      setSeasons(list.length ? list : [{ series_id: selected.series_id, series_title: selected.series_title, season: 1, current: true }]);
+      if (result.error) setSeasonsError(result.error);
+    } catch (cause) {
+      setSeasonsError(cause.message || '查找所有季失败，请重试');
+    } finally { setSeasonsLoading(false); }
+  };
+  const playSeason = async (season) => {
+    if (!season || seasonOpening) return;
+    if (String(season.series_id) === String(selected?.series_id)) { setSeasonsOpen(false); return; }
+    setSeasonOpening(season.series_id); setSeasonsError('');
+    try {
+      let result = await window.electronAPI.playSeries({ seriesId: season.series_id, vidIndex: 1 });
+      if (!result?.success && result?.code === 'SERIES_NOT_FOUND') {
+        const detail = await window.electronAPI.searchResolve(season.series_id);
+        if (!detail?.success) throw new Error(detail?.error || '该季详情暂不可用');
+        const episode = detail.data?.episodes?.find(item => !item.locked);
+        result = await window.electronAPI.playSeries({ seriesId: season.series_id, vidIndex: episode?.vid_index || 1 });
+      }
+      if (!result?.success) throw new Error(result?.error || '打开该季失败，请重试');
+      setSeasonsOpen(false);
+    } catch (cause) { setSeasonsError(cause.message || '打开该季失败，请重试'); }
+    finally { setSeasonOpening(''); }
+  };
+
   const selectedTags = [
     totalEpisodes > 0 ? t('{0} 集', [totalEpisodes]) : '',
     ...(selected?.tags || []),
@@ -822,7 +861,10 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
       {playing && selected && <footer className="immersive-bottom">
         <div>
           <p className="immersive-title-row">
-            <strong>{selected.series_title}</strong>
+            <button type="button" className="immersive-title-btn" title={t('查看所有季')}
+              onClick={openSeasons} onPointerDown={e => e.stopPropagation()}>
+              <strong>{selected.series_title}</strong><span className="immersive-title-seasons">{t('所有季 ›')}</span>
+            </button>
             <span>{t('第 {0} / {1} 部', [index + 1, visibleItems.length])}</span>
           </p>
           {playbackMeta && <p className="immersive-tags">{playbackMeta}</p>}
@@ -838,6 +880,27 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
       </div>}
       {notice && <div className="immersive-notice" role="status">{t(notice)}</div>}
     </div>
+
+    {seasonsOpen && selected && <aside className="immersive-seasons" aria-label={t('所有季')}
+      onPointerDown={e => e.stopPropagation()} onWheel={e => e.stopPropagation()}>
+      <div className="immersive-seasons-head">
+        <strong>{selected.series_title}</strong>
+        <button type="button" aria-label={t('关闭')} onClick={() => setSeasonsOpen(false)}><X size={18} /></button>
+      </div>
+      <p className="immersive-seasons-sub">{t('点任意一季，从第 1 集开始看')}</p>
+      {seasonsLoading && <p role="status">{t('正在查找所有季…')}</p>}
+      {seasonsError && <p className="immersive-seasons-error" role="alert">{t(seasonsError)}</p>}
+      {!seasonsLoading && !!seasons.length && <div className="immersive-seasons-grid">
+        {seasons.map(season => <button key={season.series_id} type="button"
+          className={`immersive-season-card ${season.current ? 'current' : ''}`}
+          disabled={!!seasonOpening} onClick={() => playSeason(season)}>
+          <strong>{season.season ? t('第 {0} 季', [season.season]) : season.series_title}</strong>
+          <span>{season.series_title}</span>
+          <small>{season.current ? t('正在看') : seasonOpening === season.series_id ? t('打开中…') : t('从第 1 集看')}</small>
+        </button>)}
+      </div>}
+      {!seasonsLoading && !seasons.length && !seasonsError && <p>{t('暂未找到其他季')}</p>}
+    </aside>}
 
     {commentsOpen && selected && <aside className="immersive-comments" aria-label={t('评论')}>
       <div className="immersive-comments-head">

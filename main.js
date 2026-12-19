@@ -2257,7 +2257,7 @@ ipcMain.handle('find-series-sequels', async (_event, seriesId, options = {}) => 
   const entry = seriesRegistry.find(item => String(item.series_id) === String(seriesId));
   if (!entry) return { success: false, results: [], error: '未找到该剧档案，请先打开剧集详情。' };
   const deadline = Date.now() + 22000;
-  const direction = options?.direction === 'prev' ? 'prev' : 'next';
+  const direction = ['prev', 'all'].includes(options?.direction) ? options.direction : 'next';
   return seriesSearch.findSeriesSequels(entry, seriesRegistry.filter(item => !item.forgotten),
     (kw, call) => searchAtSource(kw, { source: watchHistory.sourceOf(String(entry.series_id)), deadline, ...(call || {}) }),
     { localOnly: options?.localOnly === true, direction, deadline });
