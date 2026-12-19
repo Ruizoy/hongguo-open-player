@@ -13,9 +13,9 @@ test('findSeriesSeasons returns all same-source seasons sorted ascending with cu
   ];
   const seasons = findSeriesSeasons(current, candidates);
   assert.deepEqual(seasons, [
-    { series_id: '7000000000000000001', series_title: '春日来信', season: 1, current: false },
-    { series_id: '7000000000000000002', series_title: '春日来信第二季', season: 2, current: true },
-    { series_id: '7000000000000000003', series_title: '春日来信第三季', season: 3, current: false },
+    { series_id: '7000000000000000001', series_title: '春日来信', season: 1, current: false, episode_count: 0, cover: '' },
+    { series_id: '7000000000000000002', series_title: '春日来信第二季', season: 2, current: true, episode_count: 0, cover: '' },
+    { series_id: '7000000000000000003', series_title: '春日来信第三季', season: 3, current: false, episode_count: 0, cover: '' },
   ]);
 });
 

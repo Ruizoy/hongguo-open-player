@@ -154,6 +154,8 @@ function findSeriesSeasons(series, candidates) {
       series_title: title,
       season: parsed.season,
       current: id === currentId,
+      episode_count: candidate.episode_count || candidate.total || 0,
+      cover: candidate.cover || '',
     });
   }
   return list

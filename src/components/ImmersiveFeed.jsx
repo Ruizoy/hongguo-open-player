@@ -147,11 +147,17 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
     const offset = ((guessSeed % items.length) + items.length) % items.length;
     return [...items.slice(offset), ...items.slice(0, offset)];
   }, [guessSeed, items, tab]);
+  // 点季切换后的条目覆盖：关注 tab 条目来自收藏库、改 items 不生效，
+  // 用覆盖层把原条目换成目标季，保证标题/集数/target 状态一致。
+  const [switchedSeason, setSwitchedSeason] = useState(null);
   const visibleItems = useMemo(() => {
     const base = filterHiddenItems(tab === 'follow' ? followedItems : orderedItems, hiddenIds);
-    if (tab === 'follow') return base;
-    return applyTasteFilter(base, tastePrefs);
-  }, [followedItems, hiddenIds, orderedItems, tab, tastePrefs]);
+    const filtered = tab === 'follow' ? base : applyTasteFilter(base, tastePrefs);
+    if (!switchedSeason) return filtered;
+    if (filtered.some(item => String(item.series_id) === switchedSeason.item.series_id)) return filtered;
+    if (!filtered.some(item => String(item.series_id) === switchedSeason.fromId)) return filtered;
+    return filtered.map(item => String(item.series_id) === switchedSeason.fromId ? { ...item, ...switchedSeason.item } : item);
+  }, [followedItems, hiddenIds, orderedItems, tab, tastePrefs, switchedSeason]);
   const currentIndex = playing ? visibleItems.findIndex(item => item.series_id === target?.seriesId) : -1;
   const selected = visibleItems[currentIndex >= 0 ? currentIndex : index] || null;
   const favorite = !!selected && library.items.some(item => item.id === selected.series_id && item.favorite);
@@ -232,6 +238,9 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
   }, [visibleItems.length]);
   useEffect(() => {
     if (!playing) return;
+    // 点季切换中：当前条目已替换为目标季、target 尚未更新，currentIndex 暂时 -1，
+    // 不能把正在起播的目标季 abort 掉（否则必报「打开该季失败」）。
+    if (pendingSeasonRef.current) return;
     if (currentIndex >= 0) {
       if (index !== currentIndex) setIndex(currentIndex);
       return;
@@ -399,7 +408,12 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
   }, [active, index, loadMoreFeed, loading, tab, visibleItems.length]);
 
   const startItem = useCallback(async (item, nextIndex, { silentError = false, fromStart = false } = {}) => {
-    if (!item || resolving || switchLock.current) return false;
+    if (!item) return false;
+    // 上一次起播还没结束时等它收尾再起播，直接返回 false 会让点季误报失败。
+    for (let waited = 0; switchLock.current && waited < 12000; waited += 200) {
+      await new Promise(resolve => setTimeout(resolve, 200));
+    }
+    if (switchLock.current) return false;
     switchLock.current = true;
     playController.current?.abort();
     const controller = new AbortController();
@@ -820,6 +834,8 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
     if (String(season.series_id) === String(selected?.series_id)) { setSeasonsError(''); setSeasonsOpen(false); return; }
     setSeasonOpening(String(season.series_id)); setSeasonsError('');
     pendingSeasonRef.current = season; failedSeasonRef.current = null;
+    const originalItem = selected;
+    let replacedItem = null;
     try {
       // 把目标季替换进当前沉浸条目并走正常起播流程（更新 target/剧名/集数），
       // 只调 playSeries 不更新沉浸状态会点了没反应、画面还是当前季。
@@ -830,11 +846,13 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
         episode_count: season.episode_count || season.total || 0,
         intro: season.intro || season.series_intro || '',
       };
+      setSwitchedSeason({ fromId: String(selected?.series_id || ''), item: seasonItem });
       const existingIndex = visibleItems.findIndex(item => String(item.series_id) === seasonItem.series_id);
       let targetIndex = index;
       if (existingIndex >= 0) {
         targetIndex = existingIndex;
       } else {
+        replacedItem = seasonItem;
         setItems(current => {
           const at = current.findIndex(item => String(item.series_id) === String(selected?.series_id));
           if (at < 0) return [...current, seasonItem];
@@ -853,7 +871,18 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
       setSeasonsOpen(false);
       setNotice(t('已切换到《{0}》第 1 集', [seasonItem.series_title]));
     } catch (cause) {
-      // 保留 pending：若随后该季被自动起播成功，startItem 会清掉这条错误并关面板。
+      // 真失败：回滚被替换的条目，恢复当前季的标题/状态一致，面板保留错误可重试。
+      if (replacedItem && originalItem) {
+        setItems(current => {
+          const at = current.findIndex(item => String(item.series_id) === replacedItem.series_id);
+          if (at < 0) return current;
+          const next = [...current];
+          next[at] = originalItem;
+          return next;
+        });
+      }
+      setSwitchedSeason(null);
+      pendingSeasonRef.current = null;
       failedSeasonRef.current = season;
       setSeasonsError(summarizeImmersiveError(cause?.message));
     }
@@ -1010,7 +1039,7 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
     {seasonsOpen && selected && <aside className="immersive-seasons" aria-label={t('所有季')}
       onPointerDown={e => e.stopPropagation()} onWheel={e => e.stopPropagation()}>
       <div className="immersive-seasons-head">
-        <strong>{selected.series_title}</strong>
+        <strong>{seasons.find(season => season.current)?.series_title || selected.series_title}</strong>
         <button type="button" aria-label={t('关闭')} onClick={() => { setSeasonsError(''); setSeasonsOpen(false); }}><X size={18} /></button>
       </div>
       <p className="immersive-seasons-sub">{t('点任意一季，从第 1 集开始看')}</p>
