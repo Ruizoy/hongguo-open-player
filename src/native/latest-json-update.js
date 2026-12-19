@@ -81,12 +81,17 @@ function pickDownloadUrl(latest) {
 // hosted somewhere untrusted, falls back to the full package.
 // Dual-source mirrors: latest.json may carry a `mirrors` array (same zip,
 // same size + SHA-256) next to zipDirect, for the full package and for the
-// patch. Downloads try each trusted URL in order — Google Drive first, then
-// Rui's rui.lxi.be mirror — so a source that is unreachable (e.g. Drive
-// without a global proxy) no longer blocks the update.
+// patch. Downloads try mirrors FIRST, then the primary: Drive is
+// unreachable from mainland China without a proxy and rui.lxi.be is slow
+// there, while the jsDelivr CDN mirror (fastly node measured ~2.2MB/s from
+// a mainland VM, vs lxi stalling under 50KB/s) serves the patch quickly.
+// The patch is hosted on jsDelivr as base64 text (`.zip.b64`, ~12MB, under
+// jsDelivr's 20MB file cap) because the GitHub connector can only push
+// UTF-8 files into the repo; downloadFrom decodes it back to the zip and
+// the size + SHA-256 checks run on the decoded bytes.
 function collectMirrorUrls(primary, mirrors) {
   const urls = [];
-  for (const candidate of [primary, ...(Array.isArray(mirrors) ? mirrors : [])]) {
+  for (const candidate of [...(Array.isArray(mirrors) ? mirrors : []), primary]) {
     const url = String(candidate || '');
     if (url && isAllowedDownloadUrl(url) && !urls.includes(url)) urls.push(url);
   }
@@ -99,7 +104,16 @@ function pickUpdatePackage(latest, currentVersion) {
       isAllowedDownloadUrl(patch.zipDirect) &&
       !isNewerVersion(String(patch.minVersion || '0.0.0'), String(currentVersion || '0.0.0'))) {
     const urls = collectMirrorUrls(patch.zipDirect, patch.mirrors);
-    return { kind: 'patch', url: urls[0] || '', urls, size: Number(patch.size) || 0, sha256: String(patch.sha256 || '') };
+    return {
+      kind: 'patch', url: urls[0] || '', urls,
+      size: Number(patch.size) || 0, sha256: String(patch.sha256 || ''),
+      // jsDelivr mirror format: app.asar brotli-compressed then base64
+      // (`.asar.br.b64`, ~5.5MB wire vs 9.2MB zip — brotli crushes the
+      // mostly-text asar, and the smaller text file fits GitHub push
+      // limits). Verified against asarSize/asarSha256 after decoding.
+      asarSize: Number(patch.asarSize) || 0, asarSha256: String(patch.asarSha256 || ''),
+      partCount: Number(patch.partCount) || 0,
+    };
   }
   const urls = collectMirrorUrls(pickDownloadUrl(latest), latest?.mirrors);
   return { kind: 'full', url: urls[0] || pickDownloadUrl(latest), urls, size: Number(latest?.size) || 0, sha256: String(latest?.sha256 || '') };
@@ -118,7 +132,30 @@ function isAllowedDownloadUrl(urlStr) {
       // Rui's own LXI.be mirror hosts (release zips mirrored there since
       // 1.1.6; rui.lxi.be is the current dual-source mirror).
       h === 'rui.lxi.be' ||
-      h === 'zrz.lxi.be';
+      h === 'zrz.lxi.be' ||
+      // jsDelivr CDN mirror of the patch package (base64 text in the
+      // repo's `updates` branch); fastly/gcore/cdn nodes all serve it.
+      h === 'cdn.jsdelivr.net' ||
+      h === 'fastly.jsdelivr.net' ||
+      h === 'gcore.jsdelivr.net';
+  } catch (_) {
+    return false;
+  }
+}
+
+function isBase64PackageUrl(urlStr) {
+  try {
+    const p = new URL(String(urlStr || '')).pathname.toLowerCase();
+    return p.endsWith('.b64') || p.includes('.b64.part');
+  } catch (_) {
+    return false;
+  }
+}
+
+function isAsarBrotliUrl(urlStr) {
+  try {
+    const p = new URL(String(urlStr || '')).pathname.toLowerCase();
+    return p.endsWith('.asar.br.b64') || p.includes('.asar.br.b64.part');
   } catch (_) {
     return false;
   }
@@ -353,12 +390,58 @@ function createUpdateService(deps = {}) {
   }
 
   async function downloadFrom(url, pkg, zipPath) {
-    const res = await fetchImpl(url, { redirect: 'follow' });
+    const isB64 = isBase64PackageUrl(url);
+    // Split mirror: the base64 text is stored as ~900KB part files
+    // (GitHub connector push limit) at `<url>00`, `<url>01`, ...;
+    // fetch them in parallel from the CDN and concatenate.
+    if (url.endsWith('.part') && pkg.partCount > 0) {
+      const partUrls = Array.from({ length: pkg.partCount }, (_, i) => url + String(i).padStart(2, '0'));
+      state = { ...state, total: 0, downloaded: 0, progress: 0 };
+      const texts = await Promise.all(partUrls.map(async partUrl => {
+        const controller = typeof AbortController === 'function' ? new AbortController() : null;
+        const timer = controller ? setTimeout(() => controller.abort(), 180000) : null;
+        try {
+          const res = await fetchImpl(partUrl, { redirect: 'follow', ...(controller ? { signal: controller.signal } : {}) });
+          if (!res || !res.ok) throw new Error(`分片下载失败（HTTP ${res ? res.status : '无响应'}）`);
+          const text = await res.text();
+          state = { ...state, downloaded: state.downloaded + text.length, progress: Math.min(99, Math.floor(((state.downloaded + text.length) / (pkg.partCount * 900000)) * 100)) };
+          emitState();
+          return text;
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
+      }));
+      let decoded = Buffer.from(texts.join('').replace(/\s+/g, ''), 'base64');
+      if (isAsarBrotliUrl(url)) decoded = require('node:zlib').brotliDecompressSync(decoded);
+      fs.writeFileSync(zipPath, decoded);
+      state = { ...state, phase: 'verifying', progress: 100 }; emitState();
+      const stat = await fs.promises.stat(zipPath);
+      const expectedSize = isAsarBrotliUrl(url) ? pkg.asarSize : pkg.size;
+      const expectedSha = isAsarBrotliUrl(url) ? pkg.asarSha256 : pkg.sha256;
+      if (expectedSize && stat.size !== expectedSize) {
+        throw Object.assign(new Error('下载文件大小不完整，请重试'), { code: 'UPDATE_VERIFY_FAILED' });
+      }
+      if (expectedSha) {
+        const digest = await sha256File(zipPath);
+        if (digest.toLowerCase() !== expectedSha.toLowerCase()) {
+          throw Object.assign(new Error('下载文件校验不通过，请重试'), { code: 'UPDATE_VERIFY_FAILED' });
+        }
+      }
+      return stat;
+    }
+    // Per-source timeout: an unreachable source (Drive from the mainland)
+    // must fail over to the next mirror instead of hanging forever.
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 180000) : null;
+    const res = await fetchImpl(url, { redirect: 'follow', ...(controller ? { signal: controller.signal } : {}) })
+      .catch(error => { if (timer) clearTimeout(timer); throw error; });
     if (!res || !res.ok || !res.body) {
       throw Object.assign(new Error(`下载更新失败（HTTP ${res ? res.status : '无响应'}）`), { code: 'UPDATE_DOWNLOAD_FAILED' });
     }
     const headerTotal = Number(res.headers?.get?.('content-length')) || 0;
-    state = { ...state, total: pkg.size || headerTotal, downloaded: 0, progress: 0 };
+    // For base64 packages the wire size is ~4/3 of the zip size; progress
+    // tracks wire bytes so the bar stays honest.
+    state = { ...state, total: headerTotal || (isB64 ? Math.ceil((pkg.size || 0) * 4 / 3) : pkg.size), downloaded: 0, progress: 0 };
     let downloaded = 0;
     const counter = new Transform({
       transform(chunk, _enc, cb) {
@@ -368,15 +451,31 @@ function createUpdateService(deps = {}) {
         cb(null, chunk);
       },
     });
-    await pipeline(Readable.fromWeb(res.body), counter, fs.createWriteStream(zipPath));
+    if (isB64) {
+      const chunks = [];
+      const collector = new Transform({
+        transform(chunk, _enc, cb) { chunks.push(chunk); cb(); },
+      });
+      await pipeline(Readable.fromWeb(res.body), counter, collector);
+      let decoded = Buffer.from(Buffer.concat(chunks).toString('ascii').replace(/\s+/g, ''), 'base64');
+      if (isAsarBrotliUrl(url)) {
+        decoded = require('node:zlib').brotliDecompressSync(decoded);
+      }
+      fs.writeFileSync(zipPath, decoded);
+    } else {
+      await pipeline(Readable.fromWeb(res.body), counter, fs.createWriteStream(zipPath));
+    }
+    if (timer) clearTimeout(timer);
     state = { ...state, phase: 'verifying', progress: 100, downloaded }; emitState();
     const stat = await fs.promises.stat(zipPath);
-    if (pkg.size && stat.size !== pkg.size) {
+    const expectedSize = isAsarBrotliUrl(url) ? pkg.asarSize : pkg.size;
+    const expectedSha = isAsarBrotliUrl(url) ? pkg.asarSha256 : pkg.sha256;
+    if (expectedSize && stat.size !== expectedSize) {
       throw Object.assign(new Error('下载文件大小不完整，请重试'), { code: 'UPDATE_VERIFY_FAILED' });
     }
-    if (pkg.sha256) {
+    if (expectedSha) {
       const digest = await sha256File(zipPath);
-      if (digest.toLowerCase() !== pkg.sha256.toLowerCase()) {
+      if (digest.toLowerCase() !== expectedSha.toLowerCase()) {
         throw Object.assign(new Error('下载文件校验不通过，请重试'), { code: 'UPDATE_VERIFY_FAILED' });
       }
     }
@@ -393,7 +492,7 @@ function createUpdateService(deps = {}) {
     for (const url of urls) {
       try {
         const stat = await downloadFrom(url, pkg, zipPath);
-        pending = { latest, zipPath, dir, kind: pkg.kind };
+        pending = { latest, zipPath, dir, kind: pkg.kind, format: isAsarBrotliUrl(url) ? 'asar' : 'zip' };
         state = { ...state, phase: 'ready' }; emitState();
         logger.info('Update', `更新包已就绪: v${latest.version} (${stat.size} 字节，源 ${new URL(url).hostname})`);
         return;
@@ -463,7 +562,13 @@ function createUpdateService(deps = {}) {
     try {
       await fs.promises.rm(stagingDir, { recursive: true, force: true });
       await fs.promises.mkdir(stagingDir, { recursive: true });
-      extractZipTo(pending.zipPath, stagingDir);
+      if (pending.format === 'asar') {
+        // jsDelivr fast-source package: the downloaded file IS app.asar.
+        fs.mkdirSync(path.join(stagingDir, 'resources'), { recursive: true });
+        fs.copyFileSync(pending.zipPath, path.join(stagingDir, 'resources', 'app.asar'));
+      } else {
+        extractZipTo(pending.zipPath, stagingDir);
+      }
       if (!fs.existsSync(path.join(stagingDir, 'resources', 'app.asar')) ||
           (pending.kind !== 'patch' && !fs.existsSync(path.join(stagingDir, exeName)))) {
         throw new Error('更新包内容不完整，请改用手动下载');
@@ -524,6 +629,8 @@ module.exports = {
   pickDownloadUrl,
   pickUpdatePackage,
   isAllowedDownloadUrl,
+  isBase64PackageUrl,
+  isAsarBrotliUrl,
   sha256File,
   copyTreeOver,
   extractZipTo,
