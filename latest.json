@@ -1,26 +1,37 @@
 {
-  "notes": "2.0.5：修复检查更新误报「已是最新版本」——多源并行检查（lxi/GitHub API/raw/jsDelivr）带缓存穿透，取最高版本，发版后立即能查到。含 2.0.4 所有季预约下一季。2.0.0–2.0.4 用户应用内检查更新，下约 9MB 小包即可；也可手动下载 setup。双源：Drive + rui.lxi.be，自动 fallback。",
+  "notes": "2.0.7：红果账号「我的预约」合并显示本机预约下一季（标注本机预约，可取消），观看记录新增「我的预约」标签页；沉浸刷剧接近末尾自动续拉，不再卡在 25 部；修复所有季面板点季没反应（点任意一季从第 1 集起播）。含 2.0.6 国内快源：更新小包优先走 jsDelivr 分片快源（fastly/cdn 等多节点+代理镜像），再 lxi、Drive 自动 fallback。2.0.0–2.0.5 用户应用内检查更新，下约 9MB 小包即可；也可手动下载 setup。",
   "released": "2026-12-19",
-  "sha256": "88ab07e2dee43a2ad2c2d63e3f3e30796a2bf6a134b3cc0d512222628caf20e5",
-  "size": 212341553,
-  "version": "2.0.5",
-  "zip": "https://drive.google.com/file/d/1E0f1MXZO_O9tK_eqMZrcWSIqLUBsdeU3/view",
-  "zipDirect": "https://drive.usercontent.google.com/download?id=1E0f1MXZO_O9tK_eqMZrcWSIqLUBsdeU3&export=download&confirm=t",
+  "sha256": "b81ddf4c4f5edcb38af61d741029ce91c72fc7c800017768af5786a1129a3438",
+  "size": 212344064,
+  "version": "2.0.7",
+  "zip": "https://drive.google.com/file/d/1Wo8ggsEW1vtOR8P7I04POAvxyhRdGtGc/view",
+  "zipDirect": "https://drive.usercontent.google.com/download?id=1Wo8ggsEW1vtOR8P7I04POAvxyhRdGtGc&export=download&confirm=t",
   "mirrors": [
-    "https://rui.lxi.be/hongguo/2.0.5/hongguo-open-player-2.0.5-win-x64.zip"
+    "https://rui.lxi.be/hongguo/2.0.7/hongguo-open-player-2.0.7-win-x64.zip"
   ],
-  "setup": "https://drive.google.com/file/d/1pnNQBnLAfdMlBjQ-Bt76wCZRmaPa_SD2/view",
-  "setupDirect": "https://drive.usercontent.google.com/download?id=1pnNQBnLAfdMlBjQ-Bt76wCZRmaPa_SD2&export=download&confirm=t",
+  "setup": "https://drive.google.com/file/d/1xpKnzrWJTbh7NjOkWfzmNQVtk_15-r_w/view",
+  "setupDirect": "https://drive.usercontent.google.com/download?id=1xpKnzrWJTbh7NjOkWfzmNQVtk_15-r_w&export=download&confirm=t",
   "setupMirrors": [
-    "https://rui.lxi.be/hongguo/2.0.5/hongguo-open-player-setup-2.0.5.exe"
+    "https://rui.lxi.be/hongguo/2.0.7/hongguo-open-player-setup-2.0.7.exe"
   ],
   "patch": {
     "minVersion": "2.0.0",
-    "sha256": "adccc866f582ec43779f6955d7e47c50056c9d59e36530baa1684c42b51e70dc",
-    "size": 9229618,
-    "zipDirect": "https://drive.usercontent.google.com/download?id=1k3xpmd7mDWSyDa5XKIRoCSNtaAakpxGm&export=download&confirm=t",
+    "sha256": "f454c8b5ac68773a9b4eed70277eabed69f03a684c3c4ee79aee4d6ecb2e362c",
+    "size": 9232130,
+    "asarSize": 30262164,
+    "asarSha256": "4f4b492e484832089b4c83ca5259256e3864a475645cc6bdf537ee47b257d82a",
+    "partCount": 7,
+    "zipDirect": "https://drive.usercontent.google.com/download?id=1b77ivmQR9Y7ORjxL2EVpCmCZRCC4l-8E&export=download&confirm=t",
     "mirrors": [
-      "https://rui.lxi.be/hongguo/2.0.5/hongguo-open-player-2.0.5-patch.zip"
+      "https://fastly.jsdelivr.net/gh/Ruizoy/hongguo-open-player@updates/patch/hongguo-open-player-2.0.7.asar.br.b64.part",
+      "https://cdn.jsdelivr.net/gh/Ruizoy/hongguo-open-player@updates/patch/hongguo-open-player-2.0.7.asar.br.b64.part",
+      "https://gh-proxy.org/https://raw.githubusercontent.com/Ruizoy/hongguo-open-player/updates/patch/hongguo-open-player-2.0.7.asar.br.b64.part",
+      "https://quantil.jsdelivr.net/gh/Ruizoy/hongguo-open-player@updates/patch/hongguo-open-player-2.0.7.asar.br.b64.part",
+      "https://testingcf.jsdelivr.net/gh/Ruizoy/hongguo-open-player@updates/patch/hongguo-open-player-2.0.7.asar.br.b64.part",
+      "https://ghfast.top/https://raw.githubusercontent.com/Ruizoy/hongguo-open-player/updates/patch/hongguo-open-player-2.0.7.asar.br.b64.part",
+      "https://gcore.jsdelivr.net/gh/Ruizoy/hongguo-open-player@updates/patch/hongguo-open-player-2.0.7.asar.br.b64.part",
+      "https://gh-proxy.com/https://raw.githubusercontent.com/Ruizoy/hongguo-open-player/updates/patch/hongguo-open-player-2.0.7.asar.br.b64.part",
+      "https://rui.lxi.be/hongguo/2.0.7/hongguo-open-player-2.0.7-patch.zip"
     ]
   }
 }
