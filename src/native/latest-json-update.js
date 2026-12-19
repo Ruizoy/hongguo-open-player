@@ -53,6 +53,8 @@ const LATEST_URLS = [
   'https://cdn.jsdelivr.net/gh/Ruizoy/hongguo-open-player@main/latest.json',
   'https://fastly.jsdelivr.net/gh/Ruizoy/hongguo-open-player@main/latest.json',
   'https://gcore.jsdelivr.net/gh/Ruizoy/hongguo-open-player@main/latest.json',
+  'https://quantil.jsdelivr.net/gh/Ruizoy/hongguo-open-player@main/latest.json',
+  'https://testingcf.jsdelivr.net/gh/Ruizoy/hongguo-open-player@main/latest.json',
 ];
 
 function cacheBustedUrl(url, stamp = Date.now()) {
@@ -134,10 +136,21 @@ function isAllowedDownloadUrl(urlStr) {
       h === 'rui.lxi.be' ||
       h === 'zrz.lxi.be' ||
       // jsDelivr CDN mirror of the patch package (base64 text in the
-      // repo's `updates` branch); fastly/gcore/cdn nodes all serve it.
+      // repo's `updates` branch); all five nodes serve it. Mainland VM
+      // single-part speeds 2026-12-19: fastly ~605KB/s, cdn ~569,
+      // quantil ~402, testingcf ~240, gcore ~47-455 (varies).
       h === 'cdn.jsdelivr.net' ||
       h === 'fastly.jsdelivr.net' ||
-      h === 'gcore.jsdelivr.net';
+      h === 'gcore.jsdelivr.net' ||
+      h === 'quantil.jsdelivr.net' ||
+      h === 'testingcf.jsdelivr.net' ||
+      // Public GitHub raw proxies as extra fallbacks (gh-proxy.org
+      // ~225-433KB/s, ghfast.top ~118-161, gh-proxy.com ~57 from the
+      // same VM). Only this repo's raw files may be proxied, and the
+      // asar size + SHA-256 check after download means a proxy can
+      // only hurt availability, never integrity.
+      ((h === 'gh-proxy.org' || h === 'ghfast.top' || h === 'gh-proxy.com') &&
+        u.pathname.startsWith('/https://raw.githubusercontent.com/Ruizoy/hongguo-open-player/'));
   } catch (_) {
     return false;
   }

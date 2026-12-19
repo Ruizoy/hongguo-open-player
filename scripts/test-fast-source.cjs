@@ -13,6 +13,15 @@ const b64Url = 'https://fastly.jsdelivr.net/gh/Ruizoy/hongguo-open-player@update
 assert.equal(isAllowedDownloadUrl(b64Url), true);
 assert.equal(isAllowedDownloadUrl('https://cdn.jsdelivr.net/gh/Ruizoy/hongguo-open-player@updates/patch/x.zip.b64'), true);
 assert.equal(isAllowedDownloadUrl('https://gcore.jsdelivr.net/gh/Ruizoy/hongguo-open-player@updates/patch/x.zip.b64'), true);
+assert.equal(isAllowedDownloadUrl('https://quantil.jsdelivr.net/gh/Ruizoy/hongguo-open-player@updates/patch/x.asar.br.b64.part'), true);
+assert.equal(isAllowedDownloadUrl('https://testingcf.jsdelivr.net/gh/Ruizoy/hongguo-open-player@updates/patch/x.asar.br.b64.part'), true);
+const rawPart = 'https://raw.githubusercontent.com/Ruizoy/hongguo-open-player/updates/patch/x.asar.br.b64.part';
+assert.equal(isAllowedDownloadUrl(`https://gh-proxy.org/${rawPart}`), true);
+assert.equal(isAllowedDownloadUrl(`https://ghfast.top/${rawPart}`), true);
+assert.equal(isAllowedDownloadUrl(`https://gh-proxy.com/${rawPart}`), true);
+// Proxies may only fetch this repo's raw files, nothing else.
+assert.equal(isAllowedDownloadUrl('https://gh-proxy.org/https://raw.githubusercontent.com/other/repo/main/x'), false);
+assert.equal(isAllowedDownloadUrl('https://ghfast.top/https://example.com/x'), false);
 assert.equal(isAllowedDownloadUrl('https://evil.jsdelivr.net.evil.com/x'), false);
 assert.equal(isBase64PackageUrl(b64Url), true);
 assert.equal(isBase64PackageUrl('https://rui.lxi.be/hongguo/2.0.6/patch.zip'), false);
