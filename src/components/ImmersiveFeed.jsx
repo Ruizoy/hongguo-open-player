@@ -89,6 +89,7 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
   const [playing, setPlaying] = useState(false);
   const [paused, setPaused] = useState(false);
   const [autoTransitioning, setAutoTransitioning] = useState(false);
+  const [holdSpeedActive, setHoldSpeedActive] = useState(false);
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [stageMode, setStageMode] = useState(false);
   const [lockSeries, setLockSeries] = useState(readSeriesLock);
@@ -187,6 +188,9 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
     return () => { cancelled = true; window.removeEventListener('hongguo-playback-settings', onSettings); };
   }, []);
   useEffect(() => { setCommentDraft(''); setContextMenu(null); }, [selected?.series_id]);
+  useEffect(() => {
+    if (!playing) setHoldSpeedActive(false);
+  }, [playing]);
   useEffect(() => {
     if (!contextMenu) return undefined;
     const close = () => setContextMenu(null);
@@ -766,7 +770,7 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
     setContextMenu({ x, y });
   };
 
-  return <section ref={feedRef} onContextMenu={handleVideoContextMenu} className={`immersive-feed ${stageMode ? 'is-stage' : ''} ${playing ? 'is-playing' : ''} ${commentsOpen ? 'has-comments' : ''} ${playing && !commentsOpen && (autoTransitioning || !chromeVisible) ? 'chrome-hidden' : ''}`} aria-label={t('沉浸刷剧')}>
+  return <section ref={feedRef} onContextMenu={handleVideoContextMenu} className={`immersive-feed ${stageMode ? 'is-stage' : ''} ${playing ? 'is-playing' : ''} ${commentsOpen ? 'has-comments' : ''} ${playing && !commentsOpen && !seasonsOpen && (autoTransitioning || holdSpeedActive || !chromeVisible) ? 'chrome-hidden' : ''}`} aria-label={t('沉浸刷剧')}>
     <div className="immersive-backdrop" aria-hidden="true">
       {selected?.cover && <img src={selected.cover} alt="" />}
     </div>
@@ -778,7 +782,7 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
         episodeNavigatorRef={episodeNavigatorRef}
         seriesLocked={lockSeries} onToggleSeriesLock={toggleSeriesLock}
         onNavigate={onNavigate} onPlaybackStateChange={setPlaybackState} onPlaybackPausedChange={handlePlaybackPausedChange}
-        onPlaybackTransitionChange={handlePlaybackTransitionChange} />
+        onPlaybackTransitionChange={handlePlaybackTransitionChange} onHoldSpeedChange={setHoldSpeedActive} />
     </div>}
 
     <div className="immersive-overlay">

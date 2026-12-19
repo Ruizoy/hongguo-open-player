@@ -665,13 +665,17 @@ function pumpQueue() {
   }
   if (activeDownloads < MAX_CONCURRENT_DOWNLOADS && cooldown > 0
     && downloadQueue.some(task => /^\d{1,30}$/.test(String(task.hongguoInfo?.vid || '')))) {
-    downloadQueueTimer = setTimeout(pumpQueue, cooldown);
+    downloadQueueTimer = setTimeout(() => {
+      downloadQueueTimer = null;
+      pumpQueue();
+      sendToRenderer('download-queue-changed', {});
+    }, cooldown);
     downloadQueueTimer.unref?.();
+    sendToRenderer('download-queue-changed', {});
   }
 }
 
 let activePostProcessing = 0;
-const MAX_CONCURRENT_POST_PROCESSING = 4;
 
 async function runTask(task) {
   const destination = task.savePath;
@@ -679,7 +683,6 @@ async function runTask(task) {
   let postSlotHeld = false;
   const releaseNetworkSlot = () => {
     if (slotReleased) return;
-    if (activePostProcessing >= MAX_CONCURRENT_POST_PROCESSING) return;
     slotReleased = true;
     postSlotHeld = true;
     activePostProcessing++;
@@ -688,6 +691,7 @@ async function runTask(task) {
       hongguoDownloadReadyAt = Math.max(hongguoDownloadReadyAt, Date.now() + gap);
     }
     activeDownloads = Math.max(0, activeDownloads - 1);
+    sendToRenderer('download-queue-changed', {});
     pumpQueue();
   };
   try {
@@ -747,8 +751,10 @@ function isDownloadSourceRejection(error) {
       && /^(?:DEVICE_REGISTRATION_FAILED|HTTP_(?:403|429))$/.test(item.code));
 }
 
+const MAX_GLOBAL_DOWNLOAD_COOLDOWN_MS = 60000;
 function holdHongguoLookups(delay) {
-  hongguoDownloadReadyAt = Math.max(hongguoDownloadReadyAt, Date.now() + delay);
+  const bounded = Math.min(Math.max(0, Number(delay) || 0), MAX_GLOBAL_DOWNLOAD_COOLDOWN_MS);
+  hongguoDownloadReadyAt = Math.max(hongguoDownloadReadyAt, Date.now() + bounded);
 }
 
 function clearHongguoSourceBackoff() {
@@ -888,6 +894,7 @@ function resumeAllTasks() {
   if (count > 0) {
     try { saveDownloadTasks(); }
     catch (error) { restoreQueueTasks(snapshot); throw error; }
+    clearHongguoSourceBackoff();
     pumpQueue();
   }
   sendToRenderer('download-queue-changed', {});
@@ -1154,6 +1161,7 @@ async function executeHongguoDownload(task, { releaseNetworkSlot } = {}) {
       sendToRenderer('download-progress', { id, progress: 0, receivedBytes: 0, totalBytes: 0 });
       if (needsMp4Remux(playInfo)) {
         await prepareHlsFile(playInfo,tmpPath,{cancelToken:source.token,onProgress:received => { task.receivedBytes = received; sendToRenderer('download-progress',{id,progress:0,receivedBytes:received,totalBytes:0}); }});
+        releaseNetworkSlot?.();
         task.actualQuality = await verifyReceived(tmpPath, playInfo.duration);
         await temporary.checkInput();
         source.token.throwIfRequested(); checkCustomAccess(vid);
@@ -6242,6 +6250,7 @@ ipcMain.handle('retry-task', async (event, taskId) => {
   if (!downloadQueue.some((t) => t.id === taskId)) downloadQueue.push(task);
   try { saveDownloadTasks(); }
   catch (error) { restoreQueueTasks(snapshot); return { success: false, error: error.message }; }
+  clearHongguoSourceBackoff();
   processDownloadQueue();
   return { success: true };
 });
@@ -6273,6 +6282,7 @@ ipcMain.handle('retry-tasks', async (event, taskIds) => {
   if (count > 0) {
     try { saveDownloadTasks(); }
     catch (error) { restoreQueueTasks(snapshot); return { success: false, error: error.message, count: 0 }; }
+    clearHongguoSourceBackoff();
     processDownloadQueue();
   }
   return { success: true, count };
@@ -6286,11 +6296,13 @@ ipcMain.handle('resume-all', async () => {
   catch (error) { return { success: false, count: 0, error: error.message }; }
 });
 
-// 队列实时状态（供界面显示「进行中 x/并发上限」）
+// 队列实时状态（供界面显示「进行中 x/并发上限」、后处理与冷却状态）
 ipcMain.handle('get-queue-status', async () => ({
   active: activeDownloads,
   queued: downloadQueue.length,
   maxConcurrent: MAX_CONCURRENT_DOWNLOADS,
+  postProcessing: activePostProcessing,
+  cooldownUntil: hongguoDownloadReadyAt > Date.now() ? hongguoDownloadReadyAt : 0,
 }));
 
 ipcMain.handle('open-folder', async (event, taskId) => {
@@ -6464,6 +6476,29 @@ ipcMain.handle('get-episode-danmaku', async (_event, options) => {
     if (danmaku?.items?.length) return { success: true, offline: true, items: danmaku.items };
   }
   return online;
+});
+
+ipcMain.handle('rotate-device-fingerprint', async (event) => {
+  if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) {
+    return { success: false, error: 'Window unavailable' };
+  }
+  try {
+    const playbackDevice = require('./src/native/playback-device');
+    const appRaceSource = require('./src/native/app-race-source');
+    playbackDevice.resetPlaybackDevice({ rotateProfile: true });
+    appRaceSource.reset?.();
+    clearHongguoSourceBackoff();
+    const profile = playbackDevice.getCurrentDeviceProfile();
+    return {
+      success: true,
+      profile: {
+        id: profile.id,
+        label: `${profile.device_brand} ${profile.device_model} (Android ${profile.os_version})`,
+      },
+    };
+  } catch (error) {
+    return { success: false, error: safeErrorText(error?.message || '切换设备指纹失败') };
+  }
 });
 
 ipcMain.handle('diagnose-local-play', async () => {
@@ -6886,7 +6921,7 @@ ipcMain.handle('set-window-layout', async (event, mode) => {
     } else {
       desktopUx.clearPortraitFit();
     }
-    if (mode === 'immersive' && win.isFullScreen()) {
+    if (mode === 'immersive' && (win.isFullScreen() || win.isMaximized())) {
       episodePanel.close();
       windowLayout = targetMode;
       syncMainWindowScale();

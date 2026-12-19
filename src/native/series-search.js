@@ -80,6 +80,22 @@ async function findSeriesSequels(series, localCandidates, search, { localOnly = 
     if (!response?.success) throw new Error(response?.error || '来源搜索失败');
     // Keep the unfiltered candidates so lower seasons in the same family can reuse one search.
     const candidates = [...local, ...(response.results || [])];
+    if (isAll) {
+      // 主搜索常只返回当前季（如第四季）；对缺失的低季逐季补搜，确保找回第一季。
+      const known = new Set(match(candidates).map(item => item.season));
+      const missing = [];
+      for (let s = 1; s <= parsed.season + 1 && s <= 99; s += 1) if (!known.has(s)) missing.push(s);
+      for (const s of missing) {
+        if (deadline && Date.now() >= deadline) break;
+        for (const query of seasonQueries(parsed.base, s, seasonUnit)) {
+          try {
+            const extra = await search(query, { fuzzy: false, deadline });
+            if (extra?.success) candidates.push(...(extra.results || []));
+            if (match(candidates).some(item => item.season === s)) break;
+          } catch {}
+        }
+      }
+    }
     return { success: true, results: match(candidates), candidates, ...(response.partial ? { partial: true, error: response.error } : {}) };
   } catch (error) {
     return { success: local.length > 0, results: local, candidates: local, partial: true, error: `联网查找未完成：${error.message}${local.length ? '；已保留本机候选。' : '；可稍后重试。'}` };
