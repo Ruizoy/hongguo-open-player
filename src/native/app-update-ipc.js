@@ -140,9 +140,11 @@ function registerAppUpdateIpc({
       return { success: false, error: '更新信息已失效，请稍后重试' };
     }
     const url = getLatestAppRelease()?.url
+      || (Array.isArray(latestData?.setupMirrors) && latestData.setupMirrors[0])
       || (Array.isArray(latestData?.mirrors) && latestData.mirrors[0])
+      || latestData?.setupDirect
       || latestData?.zipDirect
-      || 'https://rui.lxi.be/hongguo/2.0.2/hongguo-open-player-2.0.2-win-x64.zip';
+      || 'https://rui.lxi.be/hongguo/latest.json';
     try { await shell.openExternal(url); return { success: true }; }
     catch { return { success: false, error: '无法打开浏览器，请稍后重试' }; }
   });

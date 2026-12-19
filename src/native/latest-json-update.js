@@ -38,13 +38,26 @@ const { Readable, Transform } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const logger = { info: (...a) => console.log('[Update]', ...a), error: (...a) => console.error('[Update]', ...a) };
 
+// Update-check sources. WARNING: jsDelivr serves branch (@main) files from
+// a long-lived CDN cache (s-maxage=43200, i.e. up to 12h stale) and raw
+// caches for 5 minutes, so "first source that answers wins" reported
+// "已是最新版本" right after a release whenever the GitHub API was
+// unreachable and a stale jsDelivr copy answered first (2.0.4 rollout).
+// fetchLatest() therefore queries ALL sources in parallel with a
+// cache-busting query + no-cache headers and picks the HIGHEST version.
+// rui.lxi.be hosts a copy of latest.json with no CDN in front of it.
 const LATEST_URLS = [
+  'https://rui.lxi.be/hongguo/latest.json',
   'https://api.github.com/repos/Ruizoy/hongguo-open-player/contents/latest.json',
+  'https://raw.githubusercontent.com/Ruizoy/hongguo-open-player/main/latest.json',
   'https://cdn.jsdelivr.net/gh/Ruizoy/hongguo-open-player@main/latest.json',
   'https://fastly.jsdelivr.net/gh/Ruizoy/hongguo-open-player@main/latest.json',
   'https://gcore.jsdelivr.net/gh/Ruizoy/hongguo-open-player@main/latest.json',
-  'https://raw.githubusercontent.com/Ruizoy/hongguo-open-player/main/latest.json',
 ];
+
+function cacheBustedUrl(url, stamp = Date.now()) {
+  return `${url}${url.includes('?') ? '&' : '?'}t=${stamp}`;
+}
 
 function isNewerVersion(remote, local) {
   const r = String(remote || '').split('.').map(n => parseInt(n, 10) || 0);
@@ -302,20 +315,39 @@ function createUpdateService(deps = {}) {
     }
   }
 
+  async function fetchLatestFrom(url, stamp) {
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 9000) : null;
+    try {
+      const res = await fetchImpl(cacheBustedUrl(url, stamp), {
+        cache: 'no-store',
+        headers: { 'Cache-Control': 'no-cache', Pragma: 'no-cache' },
+        ...(controller ? { signal: controller.signal } : {}),
+      });
+      if (!res || !res.ok) return null;
+      const data = await res.json();
+      const latest = url.includes('api.github.com')
+        ? (data?.content ? JSON.parse(Buffer.from(String(data.content), 'base64').toString('utf8')) : null)
+        : data;
+      return latest?.version ? latest : null;
+    } catch (_) {
+      return null;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
   async function fetchLatest() {
-    for (const url of LATEST_URLS) {
-      try {
-        const res = await fetchImpl(url, { cache: 'no-store' });
-        if (!res || !res.ok) continue;
-        if (url.includes('api.github.com')) {
-          const data = await res.json();
-          if (data && data.content) {
-            return JSON.parse(Buffer.from(String(data.content), 'base64').toString('utf8'));
-          }
-          continue;
-        }
-        return await res.json();
-      } catch (_) { /* try the next source */ }
+    const stamp = Date.now();
+    const results = await Promise.all(LATEST_URLS.map(url => fetchLatestFrom(url, stamp)));
+    let best = null;
+    for (const latest of results) {
+      if (!latest) continue;
+      if (!best || isNewerVersion(latest.version, best.version)) best = latest;
+    }
+    if (best) {
+      logger.info('Update', `检查更新多源结果: ${results.map(r => r?.version || '无').join('/')}，取最高 v${best.version}`);
+      return best;
     }
     throw Object.assign(new Error('无法获取更新信息，请检查网络后重试'), { code: 'UPDATE_UNAVAILABLE' });
   }
@@ -496,5 +528,6 @@ module.exports = {
   copyTreeOver,
   extractZipTo,
   scanLastUpdateResult,
+  cacheBustedUrl,
   LATEST_URLS,
 };

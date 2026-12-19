@@ -1,26 +1,26 @@
 {
-  "notes": "2.0.4：所有季面板新增「预约下一季」，本地持久化保存，下一季上线时提醒，可在观看记录里管理预约。2.0.0–2.0.3 用户应用内检查更新，下约 9MB 小包替换 app.asar 即可；也可手动下载 setup 安装包升级。双源：Drive + rui.lxi.be，自动 fallback。",
+  "notes": "2.0.5：修复检查更新误报「已是最新版本」——多源并行检查（lxi/GitHub API/raw/jsDelivr）带缓存穿透，取最高版本，发版后立即能查到。含 2.0.4 所有季预约下一季。2.0.0–2.0.4 用户应用内检查更新，下约 9MB 小包即可；也可手动下载 setup。双源：Drive + rui.lxi.be，自动 fallback。",
   "released": "2026-12-19",
-  "sha256": "75faabf60e4aba27074b3d35af03b2063a68e5605e8c96236dd999a245befee5",
-  "size": 212340669,
-  "version": "2.0.4",
-  "zip": "https://drive.google.com/file/d/1EQGWHOZH160FIdu2LeTXCrxaWbS9q8um/view",
-  "zipDirect": "https://drive.usercontent.google.com/download?id=1EQGWHOZH160FIdu2LeTXCrxaWbS9q8um&export=download&confirm=t",
+  "sha256": "88ab07e2dee43a2ad2c2d63e3f3e30796a2bf6a134b3cc0d512222628caf20e5",
+  "size": 212341553,
+  "version": "2.0.5",
+  "zip": "https://drive.google.com/file/d/1E0f1MXZO_O9tK_eqMZrcWSIqLUBsdeU3/view",
+  "zipDirect": "https://drive.usercontent.google.com/download?id=1E0f1MXZO_O9tK_eqMZrcWSIqLUBsdeU3&export=download&confirm=t",
   "mirrors": [
-    "https://rui.lxi.be/hongguo/2.0.4/hongguo-open-player-2.0.4-win-x64.zip"
+    "https://rui.lxi.be/hongguo/2.0.5/hongguo-open-player-2.0.5-win-x64.zip"
   ],
-  "setup": "https://drive.google.com/file/d/1w7mx4z07yXXvJAV_mCjBqeD7FgTUq1f7/view",
-  "setupDirect": "https://drive.usercontent.google.com/download?id=1w7mx4z07yXXvJAV_mCjBqeD7FgTUq1f7&export=download&confirm=t",
+  "setup": "https://drive.google.com/file/d/1pnNQBnLAfdMlBjQ-Bt76wCZRmaPa_SD2/view",
+  "setupDirect": "https://drive.usercontent.google.com/download?id=1pnNQBnLAfdMlBjQ-Bt76wCZRmaPa_SD2&export=download&confirm=t",
   "setupMirrors": [
-    "https://rui.lxi.be/hongguo/2.0.4/hongguo-open-player-setup-2.0.4.exe"
+    "https://rui.lxi.be/hongguo/2.0.5/hongguo-open-player-setup-2.0.5.exe"
   ],
   "patch": {
     "minVersion": "2.0.0",
-    "sha256": "21c56de5fb05396fae0620b4746ffc620e7867ade402b3b746a1e8abe077da63",
-    "size": 9228735,
-    "zipDirect": "https://drive.usercontent.google.com/download?id=1Tc_bD-ukuFnxK4VmkpRbfc68Fzi_qEsS&export=download&confirm=t",
+    "sha256": "adccc866f582ec43779f6955d7e47c50056c9d59e36530baa1684c42b51e70dc",
+    "size": 9229618,
+    "zipDirect": "https://drive.usercontent.google.com/download?id=1k3xpmd7mDWSyDa5XKIRoCSNtaAakpxGm&export=download&confirm=t",
     "mirrors": [
-      "https://rui.lxi.be/hongguo/2.0.4/hongguo-open-player-2.0.4-patch.zip"
+      "https://rui.lxi.be/hongguo/2.0.5/hongguo-open-player-2.0.5-patch.zip"
     ]
   }
 }
