@@ -99,7 +99,8 @@ function createAnnouncementService({ store, version, request, now = Date.now, is
       const normalEpoch = normalGeneration;
       const emergencyEpoch = emergencyGeneration;
       let normal = null;
-      if (!options.urgentOnly && preferences.normalEnabled && !normalSuppressed()) {
+      // Rui 2026-12-19: 普通公告不再自动弹窗，更新内容写在「发现新版本」弹窗；紧急公告保留。
+      if (false && !options.urgentOnly && preferences.normalEnabled && !normalSuppressed()) {
         if (!normalRequest) {
           normalRequest = fetchAnnouncement('normal').then(announcement =>
             normalEpoch === normalGeneration ? announcement : null);

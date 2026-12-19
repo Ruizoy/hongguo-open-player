@@ -119,7 +119,7 @@ function registerAppUpdateIpc({
       updateRequest = service.fetchLatest()
         .then(data => {
           const release = data?.version
-            ? availableRelease({ tag_name: `v${data.version}`, zipDirect: data.zipDirect, mirrors: data.mirrors }, APP_VERSION)
+            ? availableRelease({ tag_name: `v${data.version}`, zipDirect: data.zipDirect, mirrors: data.mirrors, changelog: data.changelog, notes: data.notes }, APP_VERSION)
             : null;
           return { release, data: release ? data : null, error: '' };
         })

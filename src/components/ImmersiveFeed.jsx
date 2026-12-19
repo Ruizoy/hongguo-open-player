@@ -117,6 +117,10 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
   const playController = useRef(null);
   const feedRef = useRef(null);
   const switchLock = useRef(false);
+  // 待播的目标季：起播成功（哪怕是并发起播抢先成功）就清掉面板错误并关面板，
+  // 避免「打开该季失败」残留在已成功播放的画面上。
+  const pendingSeasonRef = useRef(null);
+  const failedSeasonRef = useRef(null);
   const autoStartKey = useRef('');
   const pendingRandom = useRef(false);
   const lastWheelAt = useRef(0);
@@ -408,6 +412,12 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
       controller.signal.throwIfAborted();
       if (playController.current !== controller) return false;
       onTargetChange?.(playback);
+      if (pendingSeasonRef.current && String(pendingSeasonRef.current.series_id) === String(item.series_id)) {
+        pendingSeasonRef.current = null;
+        failedSeasonRef.current = null;
+        setSeasonsError('');
+        setSeasonsOpen(false);
+      }
       if (Number.isSafeInteger(nextIndex)) setIndex(nextIndex);
       setPlaybackState({ currentIndex: playback.vidIndex, total: item.episode_count || 0, episodeId: '' });
       setPlaying(true);
@@ -807,8 +817,9 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
   };
   const playSeason = async (season) => {
     if (!season || seasonOpening) return;
-    if (String(season.series_id) === String(selected?.series_id)) { setSeasonsOpen(false); return; }
+    if (String(season.series_id) === String(selected?.series_id)) { setSeasonsError(''); setSeasonsOpen(false); return; }
     setSeasonOpening(String(season.series_id)); setSeasonsError('');
+    pendingSeasonRef.current = season; failedSeasonRef.current = null;
     try {
       // 把目标季替换进当前沉浸条目并走正常起播流程（更新 target/剧名/集数），
       // 只调 playSeries 不更新沉浸状态会点了没反应、画面还是当前季。
@@ -833,12 +844,19 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
         });
       }
       const ok = await startItem(seasonItem, targetIndex, { fromStart: true });
-      if (!ok) throw new Error('打开该季失败，请重试');
+      // 并发起播已抢先把该季播起来时 pending 已被清掉，不算失败，不留错误提示。
+      if (!ok && pendingSeasonRef.current) throw new Error('打开该季失败，请重试');
       const done = reservations.find(item => item.availableSeriesId === seasonItem.series_id);
       if (done) setReservations(completeReservation(done.id));
+      pendingSeasonRef.current = null; failedSeasonRef.current = null;
+      setSeasonsError('');
       setSeasonsOpen(false);
       setNotice(t('已切换到《{0}》第 1 集', [seasonItem.series_title]));
-    } catch (cause) { setSeasonsError(summarizeImmersiveError(cause?.message)); }
+    } catch (cause) {
+      // 保留 pending：若随后该季被自动起播成功，startItem 会清掉这条错误并关面板。
+      failedSeasonRef.current = season;
+      setSeasonsError(summarizeImmersiveError(cause?.message));
+    }
     finally { setSeasonOpening(''); }
   };
 
@@ -993,11 +1011,14 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
       onPointerDown={e => e.stopPropagation()} onWheel={e => e.stopPropagation()}>
       <div className="immersive-seasons-head">
         <strong>{selected.series_title}</strong>
-        <button type="button" aria-label={t('关闭')} onClick={() => setSeasonsOpen(false)}><X size={18} /></button>
+        <button type="button" aria-label={t('关闭')} onClick={() => { setSeasonsError(''); setSeasonsOpen(false); }}><X size={18} /></button>
       </div>
       <p className="immersive-seasons-sub">{t('点任意一季，从第 1 集开始看')}</p>
       {seasonsLoading && <p role="status">{t('正在查找所有季…')}</p>}
-      {seasonsError && <p className="immersive-seasons-error" role="alert">{t(seasonsError)}</p>}
+      {seasonsError && <p className="immersive-seasons-error" role="alert">{t(seasonsError)}
+        {failedSeasonRef.current && <button type="button" disabled={!!seasonOpening}
+          onClick={() => playSeason(failedSeasonRef.current)}>{t('重试')}</button>}
+      </p>}
       {!seasonsLoading && !!seasons.length && <div className="immersive-seasons-grid">
         {seasons.map(season => <button key={season.series_id} type="button"
           className={`immersive-season-card ${season.current ? 'current' : ''}`}

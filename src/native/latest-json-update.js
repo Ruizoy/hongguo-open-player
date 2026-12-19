@@ -134,6 +134,9 @@ function isAllowedDownloadUrl(urlStr) {
       // Rui's own LXI.be mirror hosts (release zips mirrored there since
       // 1.1.6; rui.lxi.be is the current dual-source mirror).
       h === 'rui.lxi.be' ||
+      // npmmirror (npm 包 hongguo-open-player-update 的 tarball，国内最快源)
+      ((h === 'registry.npmmirror.com' || h === 'cdn.npmmirror.com') &&
+        u.pathname.includes('/hongguo-open-player-update/')) ||
       h === 'zrz.lxi.be' ||
       // jsDelivr CDN mirror of the patch package (base64 text in the
       // repo's `updates` branch); all five nodes serve it. Mainland VM
@@ -442,6 +445,37 @@ function createUpdateService(deps = {}) {
       }
       return stat;
     }
+    // npmmirror tarball: .tgz 内含 package/patch/*.asar.br.b64.partNN，
+    // 解出分片拼 base64+brotli 还原 app.asar，校验 asarSize/asarSha256。
+    if (url.toLowerCase().endsWith('.tgz')) {
+      const controller = typeof AbortController === 'function' ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), 180000) : null;
+      try {
+        const res = await fetchImpl(url, { redirect: 'follow', ...(controller ? { signal: controller.signal } : {}) });
+        if (!res || !res.ok) throw new Error(`npmmirror 下载失败（HTTP ${res ? res.status : '无响应'}）`);
+        const buf = Buffer.from(await res.arrayBuffer());
+        state = { ...state, downloaded: buf.length, progress: 99 }; emitState();
+        const tar = require('node:zlib').gunzipSync(buf);
+        const parts = new Map();
+        for (let off = 0; off + 512 <= tar.length;) {
+          const name = tar.toString('utf8', off, off + 100).replace(/\0.*$/, '');
+          const size = parseInt(tar.toString('utf8', off + 124, off + 136).replace(/\0.*$/, '').trim() || '0', 8) || 0;
+          if (!name) break;
+          const m = name.match(/\.asar\.br\.b64\.part(\d+)$/);
+          if (m) parts.set(Number(m[1]), tar.toString('utf8', off + 512, off + 512 + size));
+          off += 512 + Math.ceil(size / 512) * 512;
+        }
+        if (!parts.size || (pkg.partCount && parts.size !== pkg.partCount)) throw new Error('npmmirror 包分片不完整');
+        const text = [...parts.keys()].sort((a, b) => a - b).map(k => parts.get(k)).join('');
+        const decoded = require('node:zlib').brotliDecompressSync(Buffer.from(text.replace(/\s+/g, ''), 'base64'));
+        fs.writeFileSync(zipPath, decoded);
+        state = { ...state, phase: 'verifying', progress: 100 }; emitState();
+        const stat = await fs.promises.stat(zipPath);
+        if (pkg.asarSize && stat.size !== pkg.asarSize) throw Object.assign(new Error('下载文件大小不完整，请重试'), { code: 'UPDATE_VERIFY_FAILED' });
+        if (pkg.asarSha256 && (await sha256File(zipPath)).toLowerCase() !== pkg.asarSha256.toLowerCase()) throw Object.assign(new Error('下载文件校验不通过，请重试'), { code: 'UPDATE_VERIFY_FAILED' });
+        return stat;
+      } finally { if (timer) clearTimeout(timer); }
+    }
     // Per-source timeout: an unreachable source (Drive from the mainland)
     // must fail over to the next mirror instead of hanging forever.
     const controller = typeof AbortController === 'function' ? new AbortController() : null;
@@ -505,7 +539,7 @@ function createUpdateService(deps = {}) {
     for (const url of urls) {
       try {
         const stat = await downloadFrom(url, pkg, zipPath);
-        pending = { latest, zipPath, dir, kind: pkg.kind, format: isAsarBrotliUrl(url) ? 'asar' : 'zip' };
+        pending = { latest, zipPath, dir, kind: pkg.kind, format: (isAsarBrotliUrl(url) || url.toLowerCase().endsWith('.tgz')) ? 'asar' : 'zip' };
         state = { ...state, phase: 'ready' }; emitState();
         logger.info('Update', `更新包已就绪: v${latest.version} (${stat.size} 字节，源 ${new URL(url).hostname})`);
         return;

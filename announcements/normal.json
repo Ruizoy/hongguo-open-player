@@ -1,6 +1,6 @@
 {
   "id": "release-2-0-2-20261218-02",
-  "title": "红果开源播放器 2.0.2 更新说明",
-  "body": "2.0.2 修复沉浸刷剧「分集接口暂时受限」：合并上游 jackotom v10.0.1 的分集链路修复。界面默认改为浅色（jackotom 浅色配色），顶栏右上角可切换深色。2.0.0 / 2.0.1 用户可在应用内检查更新，下小包即可升级。\n\n反馈问题：https://github.com/Ruizoy/hongguo-open-player/issues",
-  "active": true
+  "title": "暂无普通公告",
+  "body": "更新内容见应用内「发现新版本」弹窗。",
+  "active": false
 }

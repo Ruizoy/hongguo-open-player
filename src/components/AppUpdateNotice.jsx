@@ -159,6 +159,7 @@ export default function AppUpdateNotice({ onStatusChange } = {}) {
     <button type="button" className="icon-btn app-update-close" aria-label={t("关闭更新提醒")} title={t("关闭更新提醒")} onClick={close}><X size={18} /></button>
     <h2 aria-live="polite">{title}</h2>
     <p id="app-update-description">{t(checking ? '正在查询正式新版，请稍候。' : installing ? '应用即将退出并安装新版。' : downloaded ? '点击后退出应用并安装新版。请先完成视频下载、合并或转码；稍后也可在设置中找回此提醒。' : downloading ? '关闭提醒后继续下载。下载完成不会自动安装，可在设置中找回进度。' : version ? (state.supported ? '在应用内下载新版，完成后由你决定何时重启安装。关闭提醒可继续使用当前版本。' : state.reason) : updateError ? '可稍后重新检查。' : '已是最新版本。')}</p>
+    {version && !checking && Array.isArray(release?.changelog) && release.changelog.length > 0 && <div className="app-update-changelog"><strong>{t('更新内容')}</strong><ul>{release.changelog.map((item, i) => <li key={i}>{item}</li>)}</ul></div>}
     {downloading && <div className="app-update-progress"><progress max="100" value={percent} aria-label={t("更新下载进度")} /><span>{t(percent)}%</span></div>}
     <div className="app-update-actions">
     {(version || downloaded) && <button type="button" className="btn btn-primary" disabled={busy || !enabled.current} onClick={() => act(downloaded ? 'installAppUpdate' : state.supported ? 'downloadAppUpdate' : 'openAppUpdate')}>

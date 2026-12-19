@@ -17,7 +17,11 @@ function availableRelease(data, currentVersion) {
   if (!next || !current) return null;
   const difference = next.findIndex((part, i) => part !== current[i]);
   if (difference < 0 || next[difference] < current[difference]) return null;
+  const changelog = Array.isArray(data.changelog)
+    ? data.changelog.map(x => String(x || '').trim()).filter(Boolean).slice(0, 12)
+    : String(data.notes || '').split(/[；;\n]/).map(x => x.trim()).filter(Boolean).slice(0, 12);
   return {
+    changelog,
     version: data.tag_name.replace(/^v/, '').replace(/^(\d+\.\d+)\.0$/, '$1'),
     // Never open a remote-provided URL; only this project's own update mirror.
     url: (Array.isArray(data.mirrors) && data.mirrors[0]) || data.zipDirect || `${UPDATES_URL}/${encodeURIComponent(data.tag_name.replace(/^v/, ''))}/hongguo-open-player-${encodeURIComponent(data.tag_name.replace(/^v/, ''))}-win-x64.zip`,
