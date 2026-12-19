@@ -125,6 +125,10 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
   const chromeTimer = useRef(null);
   const itemsRef = useRef([]);
   const loadedListKey = useRef('');
+  const nextPageRef = useRef(2);
+  const feedExhaustedRef = useRef(false);
+  const loadingMoreRef = useRef(false);
+  const leftoverRef = useRef([]);
   const episodeNavigatorRef = useRef(null);
 
   const cacheKey = useMemo(
@@ -292,6 +296,7 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
       if (!first?.success) throw new Error(first?.error || '沉浸片单暂时不可用');
       let pool = normalizeImmersiveItems(first.results);
       let last = first;
+      let lastPage = 1;
       const previous = new Set(previousIds.map(String));
       for (let page = 2; page <= FEED_MAX_PAGES && last.hasMore !== false; page += 1) {
         if (pool.filter(item => !previous.has(String(item.series_id))).length >= FEED_BATCH_SIZE) break;
@@ -307,8 +312,13 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
         if (!result?.success) break;
         pool = normalizeImmersiveItems([...pool, ...(result.results || [])]);
         last = result;
+        lastPage = page;
       }
+      nextPageRef.current = lastPage + 1;
+      feedExhaustedRef.current = last.hasMore === false;
       const nextItems = selectFeedBatch(pool, { size: FEED_BATCH_SIZE, previousIds });
+      const selectedIds = new Set(nextItems.map(item => String(item.series_id)));
+      leftoverRef.current = pool.filter(item => !selectedIds.has(String(item.series_id)));
       if (!nextItems.length) throw new Error('这个榜单暂时没有可刷的短剧');
       writeFeedCache(cacheKey, nextItems, Date.now());
       setItems(nextItems);
@@ -327,6 +337,9 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
     const cached = readFeedCache(cacheKey)?.items;
     setItems(normalizeImmersiveItems(cached));
     setIndex(0);
+    nextPageRef.current = 2;
+    feedExhaustedRef.current = false;
+    leftoverRef.current = [];
   }, [cacheKey]);
   useEffect(() => {
     if (!active || tab === 'follow' || loadedListKey.current === `${tab}:${cacheKey}`) return undefined;
@@ -335,7 +348,53 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
   }, [active, loadList, tab]);
   useEffect(() => () => playController.current?.abort(), []);
 
-  const startItem = useCallback(async (item, nextIndex, { silentError = false } = {}) => {
+  // 刷到接近末尾自动续拉下一批追加（去重），不再卡在首批 25 部。
+  const loadMoreFeed = useCallback(async () => {
+    if (!active || tab === 'follow' || loadingMoreRef.current || feedExhaustedRef.current) return 0;
+    loadingMoreRef.current = true;
+    try {
+      const known = new Set(itemsRef.current.map(item => String(item.series_id)));
+      let fresh = leftoverRef.current.filter(item => !known.has(String(item.series_id)));
+      leftoverRef.current = [];
+      let guard = 0;
+      while (fresh.length < FEED_BATCH_SIZE && !feedExhaustedRef.current && guard < FEED_MAX_PAGES) {
+        guard += 1;
+        const page = nextPageRef.current;
+        let result;
+        try {
+          result = await waitForRequest(window.electronAPI.browseList({
+            source: 'hongguo', category, page, forceRefresh: false, catalogChannel,
+          }), { message: '沉浸片单加载超时，请重试' });
+        } catch { break; }
+        if (!result?.success) break;
+        nextPageRef.current = page + 1;
+        if (result.hasMore === false) feedExhaustedRef.current = true;
+        const pageItems = normalizeImmersiveItems(result.results);
+        const newOnes = pageItems.filter(item => !known.has(String(item.series_id))
+          && !fresh.some(entry => String(entry.series_id) === String(item.series_id)));
+        fresh = [...fresh, ...newOnes];
+        if (!pageItems.length) { feedExhaustedRef.current = true; break; }
+      }
+      if (fresh.length) {
+        const appended = fresh.slice(0, FEED_BATCH_SIZE);
+        setItems(current => normalizeImmersiveItems([...current, ...appended]));
+        leftoverRef.current = fresh.slice(FEED_BATCH_SIZE);
+        return appended.length;
+      } else if (guard >= FEED_MAX_PAGES) {
+        // 连续多页全是重复：视为到底，之后循环播放并提示，不再反复请求。
+        feedExhaustedRef.current = true;
+      }
+      return 0;
+    } finally {
+      loadingMoreRef.current = false;
+    }
+  }, [active, category, catalogChannel, tab]);
+  useEffect(() => {
+    if (!active || tab === 'follow' || loading || !visibleItems.length) return;
+    if (index >= visibleItems.length - 5) void loadMoreFeed();
+  }, [active, index, loadMoreFeed, loading, tab, visibleItems.length]);
+
+  const startItem = useCallback(async (item, nextIndex, { silentError = false, fromStart = false } = {}) => {
     if (!item || resolving || switchLock.current) return false;
     switchLock.current = true;
     playController.current?.abort();
@@ -345,7 +404,7 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
     setError('');
     setCommentsOpen(false);
     try {
-      const playback = await playRecommendedDrama(window.electronAPI, item, { signal: controller.signal, navigate: false });
+      const playback = await playRecommendedDrama(window.electronAPI, item, { signal: controller.signal, navigate: false, resume: !fromStart });
       controller.signal.throwIfAborted();
       if (playController.current !== controller) return false;
       onTargetChange?.(playback);
@@ -378,6 +437,16 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
     if (resolving || visibleItems.length < 2) return;
     const step = delta >= 0 ? 1 : -1;
     let candidateIndex = stepFeedIndex(index, visibleItems.length, step);
+    if (candidateIndex === index && step > 0 && tab !== 'follow') {
+      // 已在最后一部：先续拉更多，拉不到（上游到底）就循环回第一部，不卡死。
+      const appended = await loadMoreFeed();
+      if (appended > 0) {
+        candidateIndex = index + 1;
+      } else {
+        candidateIndex = 0;
+        setNotice(t('已经刷到底了，从头继续刷'));
+      }
+    }
     if (candidateIndex === index) return;
     if (!playing) {
       setPlaybackState(null);
@@ -387,7 +456,7 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
     }
     const maxTries = Math.min(IMMERSIVE_AUTO_SKIP_LIMIT + 1, visibleItems.length - 1);
     for (let attempt = 0; attempt < maxTries; attempt += 1) {
-      const candidate = visibleItems[candidateIndex];
+      const candidate = visibleItems[candidateIndex] || itemsRef.current[candidateIndex];
       if (!candidate) break;
       const isLast = attempt === maxTries - 1;
       const ok = await startItem(candidate, candidateIndex, { silentError: !isLast });
@@ -398,7 +467,7 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
       candidateIndex = stepFeedIndex(candidateIndex, visibleItems.length, step);
       if (candidateIndex === index) break;
     }
-  }, [index, playing, resolving, startItem, visibleItems]);
+  }, [index, loadMoreFeed, playing, resolving, startItem, tab, visibleItems]);
 
   const navigate = useCallback(delta => {
     if (lockSeries && playing) {
@@ -739,20 +808,37 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
   const playSeason = async (season) => {
     if (!season || seasonOpening) return;
     if (String(season.series_id) === String(selected?.series_id)) { setSeasonsOpen(false); return; }
-    setSeasonOpening(season.series_id); setSeasonsError('');
+    setSeasonOpening(String(season.series_id)); setSeasonsError('');
     try {
-      let result = await window.electronAPI.playSeries({ seriesId: season.series_id, vidIndex: 1 });
-      if (!result?.success && result?.code === 'SERIES_NOT_FOUND') {
-        const detail = await window.electronAPI.searchResolve(season.series_id);
-        if (!detail?.success) throw new Error(detail?.error || '该季详情暂不可用');
-        const episode = detail.data?.episodes?.find(item => !item.locked);
-        result = await window.electronAPI.playSeries({ seriesId: season.series_id, vidIndex: episode?.vid_index || 1 });
+      // 把目标季替换进当前沉浸条目并走正常起播流程（更新 target/剧名/集数），
+      // 只调 playSeries 不更新沉浸状态会点了没反应、画面还是当前季。
+      const seasonItem = {
+        series_id: String(season.series_id),
+        series_title: season.series_title || selected?.series_title || '',
+        cover: season.cover || selected?.cover || '',
+        episode_count: season.episode_count || season.total || 0,
+        intro: season.intro || season.series_intro || '',
+      };
+      const existingIndex = visibleItems.findIndex(item => String(item.series_id) === seasonItem.series_id);
+      let targetIndex = index;
+      if (existingIndex >= 0) {
+        targetIndex = existingIndex;
+      } else {
+        setItems(current => {
+          const at = current.findIndex(item => String(item.series_id) === String(selected?.series_id));
+          if (at < 0) return [...current, seasonItem];
+          const next = [...current];
+          next[at] = { ...next[at], ...seasonItem };
+          return next;
+        });
       }
-      if (!result?.success) throw new Error(result?.error || '打开该季失败，请重试');
-      const done = reservations.find(item => item.availableSeriesId === String(season.series_id));
+      const ok = await startItem(seasonItem, targetIndex, { fromStart: true });
+      if (!ok) throw new Error('打开该季失败，请重试');
+      const done = reservations.find(item => item.availableSeriesId === seasonItem.series_id);
       if (done) setReservations(completeReservation(done.id));
       setSeasonsOpen(false);
-    } catch (cause) { setSeasonsError(cause.message || '打开该季失败，请重试'); }
+      setNotice(t('已切换到《{0}》第 1 集', [seasonItem.series_title]));
+    } catch (cause) { setSeasonsError(summarizeImmersiveError(cause?.message)); }
     finally { setSeasonOpening(''); }
   };
 

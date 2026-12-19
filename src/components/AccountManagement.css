@@ -207,3 +207,5 @@
   .official-favorite-actions { justify-content: flex-start; padding-left: 8px; }
   .account-favorites-panel .official-favorite-actions { padding-left: 12px; }
 }
+
+.account-reservation-source { margin: 12px 4px 8px; color: var(--text-secondary); font-size: 13px; font-weight: 600; }

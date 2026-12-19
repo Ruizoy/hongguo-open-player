@@ -2,6 +2,7 @@ import { t, useLanguage, getLanguage } from '../i18n';
 import React, { useEffect, useRef, useState } from 'react';
 import { Play, RefreshCw, User } from './icons';
 import ReleaseCalendar from './ReleaseCalendar';
+import { readReservations, subscribeReservations, cancelReservation as cancelLocalReservation, completeReservation } from '../seasonReservations.mjs';
 import './AccountManagement.css';
 
 const LOGIN_REGION_STORAGE_KEY = 'hongguo.accountLoginRegion';
@@ -59,6 +60,12 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
   sectionRef.current = section;
   const [likes, setLikes] = useState({ items: [], hasMore: false, nextOffset: 0, loading: false, loaded: false });
   const [reservations, setReservations] = useState({ online: false, items: [], hasMore: false, offset: 0, loading: false, loaded: false, onlineNoticeCount: 0 });
+  // 本机预约下一季（所有季面板预约，存 localStorage）：官方预约接口需要下一季的剧集编号，
+  // 未上线时不存在，无法同步到官方账号，在此与官方预约合并显示并标注「本机预约」。
+  const [localReservations, setLocalReservations] = useState(readReservations);
+  useEffect(() => subscribeReservations(setLocalReservations), []);
+  const localVisible = localReservations.filter(item => (item.status === 'available') === reservations.online);
+  const localAvailableCount = localReservations.filter(item => item.status === 'available').length;
   const reservationsOnlineRef = useRef(false);
   reservationsOnlineRef.current = reservations.online;
   const [messages, setMessages] = useState({ groupType: 10, items: [], hasMore: false, nextMaxMsgId: '', loading: false, loaded: false, unread: 0 });
@@ -144,6 +151,7 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
   };
 
   const loadReservations = async (online = reservations.online, append = false) => {
+    if (!account) { setReservations(prev => ({ ...prev, online, items: [], hasMore: false, offset: 0, loading: false })); return; }
     if (!window.electronAPI?.getAccountReservations) return;
     const version = ++reservationsRequest.current;
     const offset = append ? reservations.offset : 0;
@@ -754,7 +762,7 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
           {window.electronAPI?.getAccountLikes && <button type="button" role="tab" aria-selected={section === 'likes'} aria-controls="account-likes-panel"
             onClick={() => { setSection('likes'); if (account && !likes.loaded) void loadLikes(false); }}>{t("我的点赞")}{likes.items.length > 0 && <span>{likes.items.length}</span>}</button>}
           {window.electronAPI?.getAccountReservations && <button type="button" role="tab" aria-selected={section === 'reservations'} aria-controls="account-reservations-panel"
-            onClick={() => { setSection('reservations'); if (account && !reservations.loaded) void loadReservations(false, false); }}>{t("我的预约")}{reservations.onlineNoticeCount > 0 && <span className="account-tab-badge">{reservations.onlineNoticeCount}</span>}</button>}
+            onClick={() => { setSection('reservations'); if (account && !reservations.loaded) void loadReservations(false, false); }}>{t("我的预约")}{(reservations.onlineNoticeCount + localAvailableCount) > 0 && <span className="account-tab-badge">{reservations.onlineNoticeCount + localAvailableCount}</span>}{localReservations.length > 0 && <span>{localReservations.length}</span>}</button>}
           {window.electronAPI?.getAccountMessages && <button type="button" role="tab" aria-selected={section === 'messages'} aria-controls="account-messages-panel"
             onClick={() => { setSection('messages'); if (account && !messages.loaded) void loadMessages(messages.groupType, false); }}>{t("我的消息")}{messages.unread > 0 && <span className="account-tab-badge">{messages.unread}</span>}</button>}
         </nav>
@@ -822,16 +830,40 @@ export default function AccountManagement({ active = true, opening = '', onPlay,
           <div className="account-history-heading">
             <h3>{t("我的预约")}</h3>
             <div className="account-subtabs" role="group" aria-label={t("预约状态")}>
-              <button type="button" className={`btn btn-sm ${!reservations.online ? 'btn-primary' : 'btn-outline'}`} disabled={!account || reservations.loading}
+              <button type="button" className={`btn btn-sm ${!reservations.online ? 'btn-primary' : 'btn-outline'}`} disabled={reservations.loading}
                 onClick={() => loadReservations(false, false)}>{t("待上线")}</button>
-              <button type="button" className={`btn btn-sm ${reservations.online ? 'btn-primary' : 'btn-outline'}`} disabled={!account || reservations.loading}
+              <button type="button" className={`btn btn-sm ${reservations.online ? 'btn-primary' : 'btn-outline'}`} disabled={reservations.loading}
                 onClick={() => loadReservations(true, false)}>{t("已上线")}</button>
             </div>
           </div>
-          {!account ? <div className="account-history-empty">{t("请先登录红果账号查看预约列表。")}</div>
+          {localVisible.length > 0 && <>
+            <p className="account-reservation-source">{t("本机预约（所有季面板预约下一季，保存在本机）")}</p>
+            <ul className="account-history-list">{localVisible.map(item => <li key={item.id} className="official-favorite-item">
+              <button type="button" className="official-favorite-open" disabled={busy || item.status !== 'available'}
+                onClick={() => { if (item.status === 'available' && item.availableSeriesId) { void openCloudSeries(item.availableSeriesId); setLocalReservations(completeReservation(item.id)); } }}>
+                <span className="account-history-cover">
+                  {item.cover && <img src={item.cover} alt="" loading="lazy" onError={event => event.currentTarget.remove()} />}
+                  <Play size={18} />
+                </span>
+                <span className="account-history-copy">
+                  <strong>{item.baseTitle} · {t("第 {0} 季", [item.expectedSeason])}</strong>
+                  <small>{item.status === 'available' ? t("已上线 · 本机预约") : t("已预约 · 等待上线 · 本机预约")}{item.reservedAt ? ` · ${new Date(item.reservedAt).toLocaleDateString(getLanguage())}` : ''}</small>
+                </span>
+                {item.status === 'available' && <span className="account-history-action"><Play size={14} />{t("立即观看")}</span>}
+              </button>
+              <div className="official-favorite-actions">
+                <button type="button" className="btn btn-outline btn-sm" disabled={busy}
+                  onClick={() => { setLocalReservations(cancelLocalReservation(item.id)); setStatus(t('已移除预约《{0}》', [item.baseTitle])); }}>
+                  {t(item.status === 'available' ? '删除记录' : '取消预约')}
+                </button>
+              </div>
+            </li>)}</ul>
+          </>}
+          {!account ? (localVisible.length ? null : <div className="account-history-empty">{t("请先登录红果账号查看预约列表。")}</div>)
             : reservations.loading && !reservations.items.length ? <div className="account-history-empty" role="status">{t("正在读取预约列表…")}</div>
-            : !reservations.items.length ? <div className="account-history-empty">{t(reservations.online ? '暂无已上线的预约短剧。' : '暂无待上线的预约短剧。')}</div>
+            : !reservations.items.length ? (localVisible.length ? null : <div className="account-history-empty">{t(reservations.online ? '暂无已上线的预约短剧。' : '暂无待上线的预约短剧。')}</div>)
             : <>
+              {localVisible.length > 0 && <p className="account-reservation-source">{t("红果账号预约")}</p>}
               <ul className="account-history-list">{reservations.items.map(row => <li key={row.series_id} className="official-favorite-item">
                 <button type="button" className="official-favorite-open" disabled={busy || !reservations.online} onClick={() => reservations.online && openCloudSeries(row.series_id)}>
                   <span className="account-history-cover">

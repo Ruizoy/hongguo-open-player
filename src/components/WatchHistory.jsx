@@ -218,6 +218,7 @@ export default function WatchHistory({ active = true, onNavigate }) {
           ['all', '全部', listedRows.length],
           ['unfinished', '未看完', listedRows.length - completedCount],
           ['completed', '已看完', completedCount],
+          ['reservations', '我的预约', reservations.length],
         ].map(([value, label, count]) => <button key={value} type="button" aria-pressed={filter === value} disabled={loading} onClick={() => setFilter(value)}>{t(label)} {t(count)}</button>)}
       </div>
       <label className="history-display-option" title={t("只调整当前列表；批量检测范围不变，也不会删除记录")}>
@@ -228,21 +229,23 @@ export default function WatchHistory({ active = true, onNavigate }) {
     <p className="history-hint">{t("按最近观看时间排序，检查更新不改变观看顺序。同组提醒汇总到首个可见记录。")}{t("按当前最后一集的片尾进度判断；隐藏低季后，计数仅代表列表中的季，旧记录可能显示未看完。")}</p>
     {error && <div className="history-error" role="alert"><span>{t(error)}</span><button className="btn btn-outline btn-sm" onClick={load}>{t("重新加载")}</button></div>}
     {status && <p className="history-hint" role="status">{t(status)}</p>}
-    {!!reservations.length && <section className="history-reservations" aria-label={t("已预约下一季")}>
-      <h2>{t("已预约下一季")}</h2>
-      <ul>{reservations.map(item => <li key={item.id} className={item.status === 'available' ? 'available' : ''}>
-        <span className="history-reservation-copy">
-          <strong>{item.baseTitle} · {t("第 {0} 季", [item.expectedSeason])}</strong>
-          <small>{item.status === 'available' ? t("已上线") : t("等待上线 · 预约于 {0}", [new Date(item.reservedAt).toLocaleDateString(getLanguage())])}</small>
-        </span>
-        {item.status === 'available'
-          ? <button type="button" className="btn btn-primary btn-sm" onClick={() => playReservation(item)}>{t("立即观看")}</button>
-          : <button type="button" className="btn btn-outline btn-sm" onClick={() => setReservations(cancelReservation(item.id))}>{t("取消预约")}</button>}
-      </li>)}</ul>
+    {filter === 'reservations' && <section className="history-reservations" aria-label={t("我的预约")}>
+      <h2>{t("我的预约")}</h2>
+      {!reservations.length
+        ? <div className="history-empty" role="status"><Clock size={30} /><h2>{t("还没有预约")}</h2><p>{t("在沉浸刷剧点剧名打开所有季，下一季没出时可以预约。")}</p></div>
+        : <ul>{reservations.map(item => <li key={item.id} className={item.status === 'available' ? 'available' : ''}>
+          {item.cover && <img className="history-cover" src={item.cover} alt="" loading="lazy" referrerPolicy="no-referrer" onError={event => event.currentTarget.remove()} />}
+          <span className="history-reservation-copy">
+            <strong>{item.baseTitle} · {t("第 {0} 季", [item.expectedSeason])}</strong>
+            <small>{item.status === 'available' ? t("已上线 · 本机预约") : t("已预约 · 等待上线 · 预约于 {0}", [new Date(item.reservedAt).toLocaleDateString(getLanguage())])}</small>
+          </span>
+          {item.status === 'available' && <button type="button" className="btn btn-primary btn-sm" onClick={() => playReservation(item)}>{t("立即观看")}</button>}
+          <button type="button" className="btn btn-outline btn-sm" onClick={() => setReservations(cancelReservation(item.id))}>{t(item.status === 'available' ? '删除记录' : '取消预约')}</button>
+        </li>)}</ul>}
     </section>}
     {checking && progress?.total > 0 && <p className="history-hint" role="status">{t("正在检查 ")}{t((progress.checked || 0) + (progress.failed || 0) + (progress.skipped || 0))} / {t(progress.total)}{t(progress.current ? `：${progress.current}` : '')}
     </p>}
-    {t(loading ? <p role="status">{t("正在读取观看记录…")}</p> : !rows.length ? <div className="history-empty">
+    {filter !== 'reservations' && t(loading ? <p role="status">{t("正在读取观看记录…")}</p> : !rows.length ? <div className="history-empty">
       <Clock size={30} /><h2>{t("还没有观看记录")}</h2><p>{t("真正开始播放后，短剧和进度会出现在这里。")}</p>
       <button className="btn btn-primary" onClick={() => onNavigate?.('browse')}>{t("去发现短剧")}</button>
     </div> : !visibleRows.length ? <div className="history-empty" role="status">
