@@ -43,3 +43,11 @@
 .history-child { margin-left: 32px; border-left: 2px solid var(--border); padding-left: 16px; }
 .history-completed { color: var(--accent); font-size: 12px; }
 @media (max-width: 600px) { .history-main { flex-wrap: wrap; } .history-row-actions { width: 100%; max-width: 100%; align-items: flex-start; } .history-group-actions, .history-maintenance-actions { justify-content: flex-start; } }
+.history-reservations{margin:14px 0;padding:14px 16px;border:1px solid #f0e2e6;border-radius:14px;background:#fff8f9}
+.history-reservations h2{font-size:15px;margin:0 0 10px}
+.history-reservations ul{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.history-reservations li{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid #f3e3e8;border-radius:10px;background:#fff}
+.history-reservations li.available{border-color:#ff3355}
+.history-reservation-copy{display:grid;gap:2px}
+.history-reservation-copy small{color:#888}
+.history-reservations li.available small{color:#ff3355;font-weight:700}

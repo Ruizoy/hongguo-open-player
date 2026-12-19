@@ -17,6 +17,7 @@ import {
 } from './immersiveFeedModel.mjs';
 import { Bookmark, Download, Film, Heart, Maximize2, MessageSquare, Minimize2, RefreshCw, Share2, Sparkles, X } from './icons';
 import { applyTasteFilter } from './tasteFilter.mjs';
+import { readReservations, reserveNextSeason, cancelReservation, completeReservation, nextSeasonInfo, findReservation, checkReservationsOnline, subscribeReservations } from '../seasonReservations.mjs';
 import './ImmersiveFeed.css';
 
 const HIDDEN_KEY = 'hongguo:immersive-hidden:v1';
@@ -111,6 +112,7 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
   const [seasonsLoading, setSeasonsLoading] = useState(false);
   const [seasonsError, setSeasonsError] = useState('');
   const [seasonOpening, setSeasonOpening] = useState('');
+  const [reservations, setReservations] = useState(readReservations);
   const listController = useRef(null);
   const playController = useRef(null);
   const feedRef = useRef(null);
@@ -716,6 +718,7 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
     setIndex(0);
   };
 
+  useEffect(() => subscribeReservations(setReservations), []);
   const openSeasons = async (event) => {
     event?.stopPropagation?.();
     if (!selected || seasonsLoading) return;
@@ -728,6 +731,7 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
       const list = [...(result.results || [])].sort((a, b) => (a.season || 99) - (b.season || 99));
       setSeasons(list.length ? list : [{ series_id: selected.series_id, series_title: selected.series_title, season: 1, current: true }]);
       if (result.error) setSeasonsError(result.error);
+      checkReservationsOnline().then(({ reservations: next }) => setReservations(next)).catch(() => {});
     } catch (cause) {
       setSeasonsError(cause.message || '查找所有季失败，请重试');
     } finally { setSeasonsLoading(false); }
@@ -745,11 +749,25 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
         result = await window.electronAPI.playSeries({ seriesId: season.series_id, vidIndex: episode?.vid_index || 1 });
       }
       if (!result?.success) throw new Error(result?.error || '打开该季失败，请重试');
+      const done = reservations.find(item => item.availableSeriesId === String(season.series_id));
+      if (done) setReservations(completeReservation(done.id));
       setSeasonsOpen(false);
     } catch (cause) { setSeasonsError(cause.message || '打开该季失败，请重试'); }
     finally { setSeasonOpening(''); }
   };
 
+  const seasonInfo = selected ? nextSeasonInfo(selected.series_title, seasons) : null;
+  const myReservation = seasonInfo ? findReservation(reservations, seasonInfo.base, seasonInfo.expectedSeason) : null;
+  const toggleReserve = () => {
+    if (!selected || !seasonInfo) return;
+    if (myReservation?.status === 'available') {
+      playSeason({ series_id: myReservation.availableSeriesId, series_title: myReservation.availableTitle, season: seasonInfo.expectedSeason });
+      return;
+    }
+    if (myReservation) { setReservations(cancelReservation(myReservation.id)); setNotice(t('已取消预约第 {0} 季', [seasonInfo.expectedSeason])); return; }
+    const { reservation } = reserveNextSeason({ currentTitle: selected.series_title, seasons, sourceSeriesId: selected.series_id, cover: selected.cover || '' });
+    if (reservation) { setReservations(readReservations()); setNotice(t('已预约第 {0} 季，上线后会提醒你', [seasonInfo.expectedSeason])); }
+  };
   const selectedTags = [
     totalEpisodes > 0 ? t('{0} 集', [totalEpisodes]) : '',
     ...(selected?.tags || []),
@@ -902,6 +920,13 @@ export default function ImmersiveFeed({ active = true, target, onNavigate, onTar
           <span>{season.series_title}</span>
           <small>{season.current ? t('正在看') : seasonOpening === season.series_id ? t('打开中…') : t('从第 1 集看')}</small>
         </button>)}
+        {seasonInfo && !seasonInfo.existing && <button type="button"
+          className={`immersive-season-card reserve ${myReservation ? 'reserved' : ''} ${myReservation?.status === 'available' ? 'available' : ''}`}
+          disabled={!!seasonOpening} onClick={toggleReserve}>
+          <strong>{t('第 {0} 季', [seasonInfo.expectedSeason])}</strong>
+          <span>{seasonInfo.baseTitle}</span>
+          <small>{myReservation?.status === 'available' ? t('已上线 · 点此观看') : myReservation ? t('已预约 · 点此取消') : t('预约下一季')}</small>
+        </button>}
       </div>}
       {!seasonsLoading && !seasons.length && !seasonsError && <p>{t('暂未找到其他季')}</p>}
     </aside>}

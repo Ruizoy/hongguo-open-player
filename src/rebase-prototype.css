@@ -107,3 +107,7 @@ body { background: var(--bg); }
 }
 .rebase-win-btn:hover { background: var(--rebase-hover); color: var(--rebase-text); }
 .rebase-win-close:hover { background: #e81123; color: #fff; }
+.reservation-notice{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);z-index:90;display:flex;align-items:center;gap:16px;padding:14px 18px;border-radius:14px;background:#fff;color:#1c1c1e;box-shadow:0 18px 50px rgba(0,0,0,.3);border:1px solid #ffd3dc}
+.reservation-notice div{display:flex;gap:8px}
+.rebase-nav-item{position:relative}
+.rebase-nav-item .rebase-update-dot{position:absolute;top:6px;right:6px;width:8px;height:8px;border-radius:50%;background:#ff3355}

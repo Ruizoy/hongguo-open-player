@@ -3,6 +3,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import { Play, RefreshCw, Clock } from './icons';
 import './WatchHistory.css';
 import { groupHistory, historyGroupSuggestions } from './historyGroups.mjs';
+import { readReservations, cancelReservation, completeReservation, subscribeReservations } from '../seasonReservations.mjs';
 
 const PREFERENCES_KEY = 'hongguo:watch-history-preferences';
 
@@ -44,6 +45,8 @@ export default function WatchHistory({ active = true, onNavigate }) {
   });
   const { scope, hideLowSeasons } = preferences;
   const [progress, setProgress] = useState(null);
+  const [reservations, setReservations] = useState(readReservations);
+  useEffect(() => subscribeReservations(setReservations), []);
   const request = useRef(0);
   const openingRef = useRef(false);
   const openingRequest = useRef(0);
@@ -176,6 +179,19 @@ export default function WatchHistory({ active = true, onNavigate }) {
     finally { if (version === openingRequest.current) { setOpening(''); openingRef.current = false; } }
   };
 
+  const playReservation = async (item) => {
+    try {
+      let result = await window.electronAPI.playSeries({ seriesId: item.availableSeriesId, vidIndex: 1 });
+      if (!result?.success && result?.code === 'SERIES_NOT_FOUND') {
+        const detail = await window.electronAPI.searchResolve(item.availableSeriesId);
+        if (!detail?.success) throw new Error(detail?.error || '该季详情暂不可用');
+        const episode = detail.data?.episodes?.find(ep => !ep.locked);
+        result = await window.electronAPI.playSeries({ seriesId: item.availableSeriesId, vidIndex: episode?.vid_index || 1 });
+      }
+      if (!result?.success) throw new Error(result?.error || '打开该季失败，请重试');
+      setReservations(completeReservation(item.id));
+    } catch (failure) { setError(failure.message || '打开该季失败，请重试'); }
+  };
   const emptyTitle = hideLowSeasons
     ? filter === 'completed' ? '最高季里没有已看完的短剧' : '最高季里没有未看完的短剧'
     : filter === 'completed' ? '还没有已看完的短剧' : '没有未看完的短剧';
@@ -212,6 +228,18 @@ export default function WatchHistory({ active = true, onNavigate }) {
     <p className="history-hint">{t("按最近观看时间排序，检查更新不改变观看顺序。同组提醒汇总到首个可见记录。")}{t("按当前最后一集的片尾进度判断；隐藏低季后，计数仅代表列表中的季，旧记录可能显示未看完。")}</p>
     {error && <div className="history-error" role="alert"><span>{t(error)}</span><button className="btn btn-outline btn-sm" onClick={load}>{t("重新加载")}</button></div>}
     {status && <p className="history-hint" role="status">{t(status)}</p>}
+    {!!reservations.length && <section className="history-reservations" aria-label={t("已预约下一季")}>
+      <h2>{t("已预约下一季")}</h2>
+      <ul>{reservations.map(item => <li key={item.id} className={item.status === 'available' ? 'available' : ''}>
+        <span className="history-reservation-copy">
+          <strong>{item.baseTitle} · {t("第 {0} 季", [item.expectedSeason])}</strong>
+          <small>{item.status === 'available' ? t("已上线") : t("等待上线 · 预约于 {0}", [new Date(item.reservedAt).toLocaleDateString(getLanguage())])}</small>
+        </span>
+        {item.status === 'available'
+          ? <button type="button" className="btn btn-primary btn-sm" onClick={() => playReservation(item)}>{t("立即观看")}</button>
+          : <button type="button" className="btn btn-outline btn-sm" onClick={() => setReservations(cancelReservation(item.id))}>{t("取消预约")}</button>}
+      </li>)}</ul>
+    </section>}
     {checking && progress?.total > 0 && <p className="history-hint" role="status">{t("正在检查 ")}{t((progress.checked || 0) + (progress.failed || 0) + (progress.skipped || 0))} / {t(progress.total)}{t(progress.current ? `：${progress.current}` : '')}
     </p>}
     {t(loading ? <p role="status">{t("正在读取观看记录…")}</p> : !rows.length ? <div className="history-empty">

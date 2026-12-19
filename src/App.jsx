@@ -15,6 +15,7 @@ import { seedSearchHistory } from './searchHistory';
 import useStealthWindow from './components/useStealthWindow';
 import './components/StealthWindow.css';
 import './rebase-prototype.css';
+import { readReservations, checkReservationsOnline, completeReservation, subscribeReservations } from './seasonReservations.mjs';
 import AppUpdateNotice from './components/AppUpdateNotice';
 import AnnouncementNotice from './components/AnnouncementNotice';
 import DramaFeed from './components/DramaFeed';
@@ -143,6 +144,8 @@ export default function App({ platformPages = {} }) {
   const [calendarOpening, setCalendarOpening] = useState('');
   const [visited, setVisited] = useState(() => [mobile ? resolveInitialPage(readHiddenSidebarItems()) : 'immersive']);
   const [storageError, setStorageError] = useState('');
+  const [reservations, setReservations] = useState(readReservations);
+  const [reservationNotice, setReservationNotice] = useState(null);
   const [updateSummary, setUpdateSummary] = useState({
     hasUpdate: false,
     version: '',
@@ -216,6 +219,34 @@ export default function App({ platformPages = {} }) {
     setLightsDimmed(prev => (typeof nextValue === 'boolean' ? nextValue : !prev));
   }, []);
 
+  useEffect(() => subscribeReservations(setReservations), []);
+  useEffect(() => {
+    if (mobile) return undefined;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      checkReservationsOnline().then(({ reservations: next, newlyAvailable }) => {
+        if (cancelled) return;
+        setReservations(next);
+        const hit = newlyAvailable[0] || next.find(item => item.status === 'available');
+        if (hit) setReservationNotice(hit);
+      }).catch(() => {});
+    }, 4000);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [mobile]);
+  const openReservation = async (item) => {
+    try {
+      let result = await window.electronAPI.playSeries({ seriesId: item.availableSeriesId, vidIndex: 1 });
+      if (!result?.success && result?.code === 'SERIES_NOT_FOUND') {
+        const detail = await window.electronAPI.searchResolve(item.availableSeriesId);
+        if (!detail?.success) throw new Error(detail?.error || '该季详情暂不可用');
+        const episode = detail.data?.episodes?.find(ep => !ep.locked);
+        result = await window.electronAPI.playSeries({ seriesId: item.availableSeriesId, vidIndex: episode?.vid_index || 1 });
+      }
+      if (!result?.success) throw new Error(result?.error || '打开该季失败，请重试');
+      setReservations(completeReservation(item.id));
+      setReservationNotice(null);
+    } catch (error) { setStorageError(error.message || '打开该季失败，请重试'); }
+  };
   useEffect(() => window.electronAPI.onStorageError?.((data) => {
     setStorageError(data === null ? '' : data?.error || '数据保存失败，请检查磁盘空间和目录权限后重试。');
   }), []);
@@ -377,7 +408,7 @@ export default function App({ platformPages = {} }) {
               return (
               <button key={entry.id} type="button"
                 className={`rebase-nav-item ${topEntry === entry.id && page === entry.page ? 'active' : ''}`}
-                onClick={() => navigateTop(entry)}><Icon size={16} /><span>{entry.label}</span></button>
+                onClick={() => navigateTop(entry)}><Icon size={16} /><span>{entry.label}</span>{entry.id === 'history' && reservations.some(item => item.status === 'available') && <i className="rebase-update-dot" aria-label="预约已上线" />}</button>
               );
             })}
           </nav>
@@ -571,6 +602,13 @@ export default function App({ platformPages = {} }) {
         </div></div>}
         {stealthError && <div className="app-storage-error" role="alert">{t(stealthError)}</div>}
         {storageError && <div className="app-storage-error" role="alert"><span>{t(storageError)}</span><button className="btn btn-outline btn-sm" onClick={() => setStorageError('')}>{t("关闭提示")}</button></div>}
+        {reservationNotice && <div className="reservation-notice" role="alertdialog" aria-label="预约上线提醒">
+          <strong>你预约的《{reservationNotice.baseTitle}》第 {reservationNotice.expectedSeason} 季已上线</strong>
+          <div>
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => openReservation(reservationNotice)}>立即观看</button>
+            <button type="button" className="btn btn-outline btn-sm" onClick={() => setReservationNotice(null)}>稍后</button>
+          </div>
+        </div>}
         {visited.map((id) => <main className="main-content" data-page={id} hidden={page !== id} key={id}>{renderPage(id)}</main>)}
         {mobile && <nav className="mobile-navigation" aria-label={t("手机主导航")}>
           {MENU.filter(item => ['browse','download','player','history'].includes(item.id)).map(item => {
