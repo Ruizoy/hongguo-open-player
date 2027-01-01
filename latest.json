@@ -1,45 +1,44 @@
 {
-  "notes": "2.2.3：合并上游 jackotom v10.7.3–v10.7.4——账号页新增「我的追更」子页（云端追剧书架，可取消追更）；新剧查询→新剧预约触底自动加载更多；上新日历秒开优化（去掉「0部」闪烁和数字跳动、快照缓存二次打开直接渲染、列表不再顶跳）；翻译补全。检查更新下约9MB小包即可。",
+  "notes": "2.2.4：合并上游 jackotom v10.7.5——沉浸刷剧「选集」面板集成多季切换（多季剧选集顶部显示季标签、一键切任意已上线季，未上线预告季禁用）；账号页「我的追更 / 我的预约」升级响应式4列卡片网格；选季提示文案翻译补齐。检查更新下约9MB小包即可。",
   "changelog": [
-    "合并上游 v10.7.3–v10.7.4",
-    "账号页新增「我的追更」子页（云端追剧书架，可取消追更）",
-    "新剧预约支持触底自动加载更多",
-    "上新日历秒开：去0部闪烁/数字跳动、快照缓存、去列表顶跳",
-    "翻译补全"
+    "合并上游 v10.7.5",
+    "沉浸选集面板集成多季切换，一键切季保留播放状态",
+    "我的追更/我的预约响应式4列卡片网格",
+    "选季提示文案简/繁/英/越翻译补齐"
   ],
   "released": "2027-01-01",
-  "sha256": "431e3de0997ef0cbc149d405f3dea0b1e9a533bd83c2f08df4c26cb7c0cfcdc2",
-  "size": 213026845,
-  "version": "2.2.3",
-  "zip": "https://drive.google.com/file/d/1G46D1wTuFA6NNN3zIuWAgZWlz5mAtALu/view",
-  "zipDirect": "https://drive.usercontent.google.com/download?id=1G46D1wTuFA6NNN3zIuWAgZWlz5mAtALu&export=download&confirm=t",
+  "sha256": "c5a4229f590c55073e87506f2868284156cc25b877bd33ebcdce49a5b3eaf518",
+  "size": 213030148,
+  "version": "2.2.4",
+  "zip": "https://drive.google.com/file/d/1kG-S6gX8a4HPZmqH4iT66KE2nEnHNnlj/view",
+  "zipDirect": "https://drive.usercontent.google.com/download?id=1kG-S6gX8a4HPZmqH4iT66KE2nEnHNnlj&export=download&confirm=t",
   "mirrors": [
-    "https://rui.lxi.be/hongguo/2.2.3/hongguo-open-player-2.2.3-win-x64.zip"
+    "https://rui.lxi.be/hongguo/2.2.4/hongguo-open-player-2.2.4-win-x64.zip"
   ],
-  "setup": "https://drive.google.com/file/d/19qXMJ62oq2xKyas5F9M0q6nVF1t0BkVl/view",
-  "setupDirect": "https://drive.usercontent.google.com/download?id=19qXMJ62oq2xKyas5F9M0q6nVF1t0BkVl&export=download&confirm=t",
+  "setup": "https://drive.google.com/file/d/199yPfBIdMMyURJpdiKwNTbOd_WDs1qJI/view",
+  "setupDirect": "https://drive.usercontent.google.com/download?id=199yPfBIdMMyURJpdiKwNTbOd_WDs1qJI&export=download&confirm=t",
   "setupMirrors": [
-    "https://rui.lxi.be/hongguo/2.2.3/hongguo-open-player-setup-2.2.3.exe"
+    "https://rui.lxi.be/hongguo/2.2.4/hongguo-open-player-setup-2.2.4.exe"
   ],
   "patch": {
     "minVersion": "2.0.0",
-    "sha256": "3d3e7a650f3eb07c8ddb4bf0bee3f6bb116fc5060f003ed111aa2ec442a17d16",
-    "size": 9759467,
-    "asarSize": 32256208,
-    "asarSha256": "01876f848630531e00aec8bb83dd152351aac20924fa1a6cab6c179ad58f108f",
+    "sha256": "4e6fb3e486eba68f8b6864c07aa07f5c4da1699d6fb92f5af257aae0ee0c590d",
+    "size": 9762768,
+    "asarSize": 32267687,
+    "asarSha256": "2bb3743972c1f50b82f24b8639e7cdd6d76c9b7b8be8468f8d01098e57241f1e",
     "partCount": 7,
-    "zipDirect": "https://drive.usercontent.google.com/download?id=1fg6cRFN0AdkFD6r7e0V7PgtNY2c8vjCr&export=download&confirm=t",
+    "zipDirect": "https://drive.usercontent.google.com/download?id=1H51vb_rzVq6A6ifp4gL21IZUrMfgBq0e&export=download&confirm=t",
     "mirrors": [
-      "https://registry.npmmirror.com/hongguo-open-player-update/-/hongguo-open-player-update-2.2.3.tgz",
-      "https://fastly.jsdelivr.net/gh/Ruizoy/hongguo-open-player@updates/patch/hongguo-open-player-2.2.3.asar.br.b64.part",
-      "https://cdn.jsdelivr.net/gh/Ruizoy/hongguo-open-player@updates/patch/hongguo-open-player-2.2.3.asar.br.b64.part",
-      "https://gh-proxy.org/https://raw.githubusercontent.com/Ruizoy/hongguo-open-player/updates/patch/hongguo-open-player-2.2.3.asar.br.b64.part",
-      "https://quantil.jsdelivr.net/gh/Ruizoy/hongguo-open-player@updates/patch/hongguo-open-player-2.2.3.asar.br.b64.part",
-      "https://testingcf.jsdelivr.net/gh/Ruizoy/hongguo-open-player@updates/patch/hongguo-open-player-2.2.3.asar.br.b64.part",
-      "https://ghfast.top/https://raw.githubusercontent.com/Ruizoy/hongguo-open-player/updates/patch/hongguo-open-player-2.2.3.asar.br.b64.part",
-      "https://gcore.jsdelivr.net/gh/Ruizoy/hongguo-open-player@updates/patch/hongguo-open-player-2.2.3.asar.br.b64.part",
-      "https://gh-proxy.com/https://raw.githubusercontent.com/Ruizoy/hongguo-open-player/updates/patch/hongguo-open-player-2.2.3.asar.br.b64.part",
-      "https://rui.lxi.be/hongguo/2.2.3/hongguo-open-player-2.2.3-patch.zip"
+      "https://registry.npmmirror.com/hongguo-open-player-update/-/hongguo-open-player-update-2.2.4.tgz",
+      "https://fastly.jsdelivr.net/gh/Ruizoy/hongguo-open-player@updates/patch/hongguo-open-player-2.2.4.asar.br.b64.part",
+      "https://cdn.jsdelivr.net/gh/Ruizoy/hongguo-open-player@updates/patch/hongguo-open-player-2.2.4.asar.br.b64.part",
+      "https://gh-proxy.org/https://raw.githubusercontent.com/Ruizoy/hongguo-open-player/updates/patch/hongguo-open-player-2.2.4.asar.br.b64.part",
+      "https://quantil.jsdelivr.net/gh/Ruizoy/hongguo-open-player@updates/patch/hongguo-open-player-2.2.4.asar.br.b64.part",
+      "https://testingcf.jsdelivr.net/gh/Ruizoy/hongguo-open-player@updates/patch/hongguo-open-player-2.2.4.asar.br.b64.part",
+      "https://ghfast.top/https://raw.githubusercontent.com/Ruizoy/hongguo-open-player/updates/patch/hongguo-open-player-2.2.4.asar.br.b64.part",
+      "https://gcore.jsdelivr.net/gh/Ruizoy/hongguo-open-player@updates/patch/hongguo-open-player-2.2.4.asar.br.b64.part",
+      "https://gh-proxy.com/https://raw.githubusercontent.com/Ruizoy/hongguo-open-player/updates/patch/hongguo-open-player-2.2.4.asar.br.b64.part",
+      "https://rui.lxi.be/hongguo/2.2.4/hongguo-open-player-2.2.4-patch.zip"
     ]
   }
 }
